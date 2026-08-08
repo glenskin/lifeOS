@@ -1,0 +1,163 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { db } from './schema'
+import type { Day, Contact } from './schema'
+import { seed } from './seed'
+import { createGoal, createCheckpoint, createOperation } from './repo'
+import { exportAll, importAll } from './backup'
+
+async function clearDb(): Promise<void> {
+  await db.transaction('rw', db.tables, async () => {
+    for (const table of db.tables) {
+      await table.clear()
+    }
+  })
+}
+
+beforeEach(clearDb)
+
+/** Наполняет базу разнородными данными: справочники, цель с историей, день, контакт. */
+async function populate(): Promise<void> {
+  await seed()
+
+  const goalId = await createGoal({
+    directiveId: 1,
+    title: 'Выучить язык',
+    essence: 'Свободно говорить',
+    status: 'активна',
+    phase: 'исполнение',
+    depth: 1,
+    influence: 'улучшение',
+    horizon: 'зима 2026',
+    startDeadline: null,
+    reconStopRule: null,
+    killCriteria: null,
+    createdAt: '2026-01-01',
+    closedAt: null,
+    closeReason: null,
+  })
+  const cpId = await createCheckpoint({
+    goalId,
+    idx: 0,
+    title: 'Первый чек-поинт',
+    plannedAt: '2026-02-01',
+    actualAt: null,
+    replicantOf: null,
+  })
+  await createOperation({
+    checkpointId: cpId,
+    cycleDayId: null,
+    procStepId: null,
+    placeId: 'дом',
+    contactId: null,
+    code: 'op-1',
+    title: 'Позаниматься',
+    kind: 'работа',
+    status: 'сегодня',
+    energyCost: 2,
+    microVersion: null,
+    afterId: null,
+    tags: ['одна-поездка'],
+    plannedFor: '2026-03-10',
+    doneAt: null,
+  })
+
+  const day: Day = {
+    onDate: '2026-03-10',
+    profile: 'будни',
+    energyPhysical: 7,
+    energyMental: 6,
+    budget: 11,
+    loadFactors: [{ name: 'очередь', category: 'неопределённость', value: 4 }],
+    focusOperationId: null,
+  }
+  await db.days.put(day)
+
+  const contact: Contact = {
+    id: 'contact-1',
+    name: 'Аня',
+    category: 'зелёная',
+    goalId: null,
+    valueNote: null,
+    lastAt: null,
+    nextAt: null,
+    reviewAt: null,
+    power: null,
+    interest: null,
+    supportMode: false,
+  }
+  await db.contacts.add(contact)
+}
+
+describe('backup', () => {
+  it('exportAll возвращает номер версии схемы и все таблицы', async () => {
+    await populate()
+    const backup = await exportAll()
+
+    expect(backup.schemaVersion).toBe(db.verno)
+    expect(backup.tables.directives).toHaveLength(7)
+    expect(backup.tables.funds).toHaveLength(4)
+    expect(backup.tables.goals).toHaveLength(1)
+    expect(backup.tables.checkpoints).toHaveLength(1)
+    expect(backup.tables.operations).toHaveLength(1)
+    expect(backup.tables.days).toHaveLength(1)
+    expect(backup.tables.contacts).toHaveLength(1)
+    // Пустые таблицы тоже присутствуют в бэкапе — просто пустым массивом.
+    expect(backup.tables.cycles).toEqual([])
+  })
+
+  it('круговой прогон: экспорт → очистка → импорт → данные совпадают', async () => {
+    await populate()
+    const before = await exportAll()
+
+    await clearDb()
+    expect(await db.goals.count()).toBe(0)
+    expect(await db.directives.count()).toBe(0)
+
+    await importAll(before)
+
+    const after = await exportAll()
+    expect(after.tables).toEqual(before.tables)
+  })
+
+  it('importAll принимает и объект, и JSON-строку', async () => {
+    await populate()
+    const before = await exportAll()
+    const json = JSON.stringify(before)
+
+    await clearDb()
+    await importAll(json)
+
+    const after = await exportAll()
+    expect(after.tables).toEqual(before.tables)
+  })
+
+  it('импорт полностью заменяет содержимое, а не добавляет к нему', async () => {
+    await populate()
+    const before = await exportAll()
+
+    // После экспорта меняем базу: не должно остаться следов после импорта.
+    await createGoal({
+      directiveId: 2,
+      title: 'Лишняя цель',
+      essence: '',
+      status: 'планируется',
+      phase: 'разведка',
+      depth: 1,
+      influence: 'улучшение',
+      horizon: null,
+      startDeadline: null,
+      reconStopRule: null,
+      killCriteria: null,
+      createdAt: '2026-04-01',
+      closedAt: null,
+      closeReason: null,
+    })
+    expect(await db.goals.count()).toBe(2)
+
+    await importAll(before)
+
+    const goals = await db.goals.toArray()
+    expect(goals).toHaveLength(1)
+    expect(goals[0]?.title).toBe('Выучить язык')
+  })
+})
