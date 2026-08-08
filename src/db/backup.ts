@@ -26,9 +26,19 @@ export async function exportAll(): Promise<Backup> {
   }
 }
 
-/** Полностью заменяет содержимое базы данными из бэкапа. */
+/**
+ * Полностью заменяет содержимое базы данными из бэкапа.
+ * Отказывается импортировать бэкап от другой версии схемы: молча
+ * загруженные данные под чужую форму таблиц — путь к порче базы,
+ * а второго источника данных нет (см. CLAUDE.md).
+ */
 export async function importAll(json: Backup | string): Promise<void> {
   const backup: Backup = typeof json === 'string' ? JSON.parse(json) : json
+  if (backup.schemaVersion !== db.verno) {
+    throw new Error(
+      `Бэкап от версии схемы ${backup.schemaVersion}, база — версии ${db.verno}. Импорт отклонён`,
+    )
+  }
   await db.transaction('rw', db.tables, async () => {
     for (const table of db.tables) {
       await table.clear()

@@ -110,13 +110,42 @@ describe('backup', () => {
     const before = await exportAll()
 
     await clearDb()
-    expect(await db.goals.count()).toBe(0)
-    expect(await db.directives.count()).toBe(0)
+    // Не выборочно: пустой должна быть каждая таблица, а не только пара.
+    for (const table of db.tables) {
+      expect(await table.count(), `таблица ${table.name} не очистилась`).toBe(0)
+    }
 
     await importAll(before)
 
     const after = await exportAll()
     expect(after.tables).toEqual(before.tables)
+  })
+
+  it('nullable-поля возвращаются как null, а не пропадают', async () => {
+    await populate()
+    const backup = await exportAll()
+    const json = JSON.parse(JSON.stringify(backup)) as typeof backup
+
+    const goal = json.tables.goals[0] as Record<string, unknown>
+    expect(goal).toHaveProperty('closedAt', null)
+    expect(goal).toHaveProperty('closeReason', null)
+    expect(goal).toHaveProperty('startDeadline', null)
+
+    const operation = json.tables.operations[0] as Record<string, unknown>
+    expect(operation).toHaveProperty('microVersion', null)
+    expect(operation).toHaveProperty('contactId', null)
+    expect(operation.tags).toEqual(['одна-поездка'])
+  })
+
+  it('отклоняет импорт бэкапа от чужой версии схемы', async () => {
+    await populate()
+    const before = await exportAll()
+    const wrongVersion = { ...before, schemaVersion: before.schemaVersion + 1 }
+
+    await expect(importAll(wrongVersion)).rejects.toThrow()
+
+    // База не должна была измениться после отклонённого импорта.
+    expect(await db.goals.count()).toBe(1)
   })
 
   it('importAll принимает и объект, и JSON-строку', async () => {
@@ -135,7 +164,9 @@ describe('backup', () => {
     await populate()
     const before = await exportAll()
 
-    // После экспорта меняем базу: не должно остаться следов после импорта.
+    // После экспорта меняем базу в двух разных таблицах: не должно
+    // остаться следов ни в одной из них после импорта. Проверка только
+    // по goals не поймала бы забытый table.clear() для другой таблицы.
     await createGoal({
       directiveId: 2,
       title: 'Лишняя цель',
@@ -152,12 +183,29 @@ describe('backup', () => {
       closedAt: null,
       closeReason: null,
     })
+    await db.contacts.add({
+      id: 'contact-2',
+      name: 'Лишний контакт',
+      category: 'жёлтая',
+      goalId: null,
+      valueNote: null,
+      lastAt: null,
+      nextAt: null,
+      reviewAt: null,
+      power: null,
+      interest: null,
+      supportMode: false,
+    })
     expect(await db.goals.count()).toBe(2)
+    expect(await db.contacts.count()).toBe(2)
 
     await importAll(before)
 
     const goals = await db.goals.toArray()
+    const contacts = await db.contacts.toArray()
     expect(goals).toHaveLength(1)
     expect(goals[0]?.title).toBe('Выучить язык')
+    expect(contacts).toHaveLength(1)
+    expect(contacts[0]?.name).toBe('Аня')
   })
 })
