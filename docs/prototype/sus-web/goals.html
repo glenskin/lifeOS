@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+
+<title>СУС — Цели</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Уровень α</div>
+    <h1>Цели</h1>
+    <div class="sub">Активные, спящие и закрытые</div>
+  </div>
+  <button class="btn p">Новая цель</button>
+</div>
+
+<div class="tabs" data-tabs="g">
+  <button data-pane="act" aria-selected="true">Активные · 4</button>
+  <button data-pane="sleep" aria-selected="false">Спящие · 2</button>
+  <button data-pane="closed" aria-selected="false">Закрытые · 3</button>
+</div>
+
+<div class="pane" data-group="g" data-pane="act">
+  <div class="card">
+    <table>
+      <tr><th style="width:26px"></th><th>Цель</th><th style="width:160px">Директива</th><th style="width:150px">Влияние</th><th style="width:120px">Горизонт</th><th style="width:56px">Глуб.</th><th style="width:56px">Энерг.</th></tr>
+      <tr><td><span class="cells-mini" data-cp="4" data-done="2"></span></td>
+          <td><a href="goal.html" style="border-bottom:1px solid var(--line)">Английский до B1</a></td>
+          <td class="r-sub">Раскрытие потенциала</td><td><span class="chip on">↑ улучшение</span></td><td class="r-sub">зима 2026</td><td class="mono">1</td><td class="mono">2</td></tr>
+      <tr><td><span class="cells-mini" data-cp="3" data-done="2"></span></td>
+          <td>HTML-вёрстка проекта</td><td class="r-sub">Раскрытие потенциала</td><td><span class="chip on">↑ улучшение</span></td><td class="r-sub">осень 2026</td><td class="mono">1</td><td class="mono">2</td></tr>
+      <tr><td><span class="cells-mini" data-cp="3" data-done="1"></span></td>
+          <td>Выход на профильное сообщество</td><td class="r-sub">Социальный статус</td><td><span class="chip on">↑ улучшение</span></td><td class="r-sub">осень 2026</td><td class="mono">1</td><td class="mono">3</td></tr>
+      <tr><td><span class="cells-mini" data-cp="3" data-done="0"></span></td>
+          <td>Лечение — устранить угрозу</td><td class="r-sub">Сохранение здоровья</td><td><span class="chip bad">⚠ предотвращение</span></td><td class="r-sub">старт до 12.08</td><td class="mono">2</td><td class="mono">3</td></tr>
+      <tr><td><span class="cells-mini" data-cp="5" data-done="1"></span></td>
+          <td>Резервный фонд на 6 месяцев</td><td class="r-sub">Улучшение финансов</td><td><span class="chip">= поддержание</span></td><td class="r-sub">без срока</td><td class="mono">1</td><td class="mono">1</td></tr>
+    </table>
+    <div class="divider"></div>
+    <div class="grid g3" style="gap:16px">
+      <div><div class="f-l">↑ Улучшение</div><div class="note" style="font-size:12px">Директива растёт. Сдвиг ожидается — если его нет, сигнал в анализ ошибок.</div></div>
+      <div><div class="f-l">= Поддержание</div><div class="note" style="font-size:12px">Удерживает достигнутое. Сдвига не ожидается, и это норма.</div></div>
+      <div><div class="f-l" style="color:var(--bad)">⚠ Предотвращение</div><div class="note" style="font-size:12px">Не даёт ухудшиться. Ощущается как «не прогресс» и потому откладывается первым — хотя цена отложения выше всех.</div></div>
+    </div>
+    <div class="hint">Лимит: занято 5 из 5, свободных слотов нет. На глубине 2 одна — лечение, предел соблюдён. <strong>Цель типа «предотвращение» не конкурирует с целями роста за внимание</strong>: у неё приоритет выше по умолчанию.</div>
+  </div>
+</div>
+
+<div class="pane" data-group="g" data-pane="sleep" hidden>
+  <div class="card">
+    <table>
+      <tr><th style="width:26px"></th><th>Цель</th><th style="width:170px">Директива</th><th style="width:180px">Усыплена</th></tr>
+      <tr><td><span class="cells-mini" data-cp="3" data-done="1"></span></td><td>Обучение игре на пианино</td><td class="r-sub">Раскрытие потенциала</td><td class="r-sub mono">03.2026 · нет инструмента</td></tr>
+      <tr><td><span class="cells-mini" data-cp="4" data-done="0"></span></td><td>Инвестиционный портфель</td><td class="r-sub">Улучшение финансов</td><td class="r-sub mono">05.2026 · ждёт резерв</td></tr>
+    </table>
+    <div class="hint">Спящие не считаются в лимите и не требуют внимания. Это способ не бросать цель, но и не тащить её.</div>
+  </div>
+</div>
+
+<div class="pane" data-group="g" data-pane="closed" hidden>
+  <div class="card">
+    <table>
+      <tr><th>Цель</th><th style="width:190px">Исход</th><th style="width:110px">Дата</th><th style="width:100px">Инструкций</th></tr>
+      <tr><td>Оформление документов</td><td><span class="chip ok">завершена</span></td><td class="r-sub mono">14.06.2026</td><td class="mono">6</td></tr>
+      <tr><td>Курс по блокчейну</td><td><span class="chip">закрыта без достижения</span></td><td class="r-sub mono">02.05.2026</td><td class="mono">—</td></tr>
+      <tr><td>Смена тарифа связи</td><td><span class="chip ok">завершена</span></td><td class="r-sub mono">21.04.2026</td><td class="mono">3</td></tr>
+    </table>
+    <div class="hint">Закрытие без достижения — легальный исход, а не провал. Начисляет баллы при заполненном ритуале закрытия.</div>
+  </div>
+</div>
+
+</main>
+</body>
+</html>

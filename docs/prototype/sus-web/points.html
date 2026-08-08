@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+
+<title>СУС — Баллы</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Уровень β · учёт</div>
+    <h1>Баллы</h1>
+    <div class="sub">Индикатор, а не валюта долга · гипотеза на проверке</div>
+  </div>
+  <div style="text-align:right">
+    <div class="mono" style="font-size:10px;letter-spacing:.11em;color:var(--dim-2)">БАЛАНС</div>
+    <div style="font-family:'Golos Text';font-size:24px;font-weight:600;line-height:1.1">12 450</div>
+  </div>
+</div>
+
+<div class="card" style="border-color:var(--brass-dim);margin-bottom:20px">
+  <div class="card-h" style="border-color:var(--brass-dim)"><h3 style="color:var(--brass)">Проверка гипотезы</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">осталось 84 дня</span></div>
+  <div class="grid g2" style="gap:20px">
+    <div>
+      <div class="note">Смотрю ли я на баланс вообще?</div>
+      <div class="bar ok"><i style="width:70%"></i></div>
+      <div class="bar-t"><span>открывал 14 из 20 дней</span><span>да</span></div>
+    </div>
+    <div>
+      <div class="note">Меняет ли поведение в нужную сторону?</div>
+      <div class="bar warn"><i style="width:40%"></i></div>
+      <div class="bar-t"><span>2 действия выбраны ради баллов</span><span>следить</span></div>
+    </div>
+  </div>
+  <div class="hint">Ведомость велась — модуль работает. Пустая через месяц — не работает, удаляем без сожалений. Тот же критерий, по которому выжил финансовый прогноз и не выжил lower-level.</div>
+</div>
+
+<div class="grid g-side">
+  <div class="stack">
+    <div class="card">
+      <div class="card-h"><h3>Ведомость</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">за неделю +2 340</span></div>
+      <table>
+        <tr><th style="width:56px">Дата</th><th>Событие</th><th style="width:74px">±</th><th style="width:80px">Баланс</th></tr>
+        <tr><td class="mono r-sub">02.08</td><td>Циклы k1, k2 выполнены</td><td class="mono" style="color:var(--ok)">+50</td><td class="num">12 450</td></tr>
+        <tr><td class="mono r-sub">01.08</td><td>Цель «Курс по блокчейну» закрыта без достижения<span class="chip" style="margin-left:8px">ритуал заполнен</span></td><td class="mono" style="color:var(--ok)">+800</td><td class="num">12 400</td></tr>
+        <tr><td class="mono r-sub">30.07</td><td>Пропущен операция при доступном бюджете</td><td class="mono" style="color:var(--bad)">−200</td><td class="num">11 600</td></tr>
+        <tr><td class="mono r-sub">28.07</td><td>Достигнут чек-поинт Second</td><td class="mono" style="color:var(--ok)">+3 000</td><td class="num">11 800</td></tr>
+        <tr><td class="mono r-sub">26.07</td><td>Еженедельный обзор проведён</td><td class="mono" style="color:var(--ok)">+400</td><td class="num">8 800</td></tr>
+        <tr><td class="mono r-sub">24.07</td><td>День тишины<span class="chip ok" style="margin-left:8px">действие, не пропуск</span></td><td class="mono" style="color:var(--ok)">+300</td><td class="num">8 400</td></tr>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Начисление</h3></div>
+      <table>
+        <tr><th>За что</th><th style="width:120px">Порядок</th></tr>
+        <tr><td>Кластер дня выполнен</td><td class="r-sub">малый</td></tr>
+        <tr><td>Достигнут чек-поинт</td><td class="r-sub">крупный</td></tr>
+        <tr><td>Цель завершена</td><td class="r-sub">крупный</td></tr>
+        <tr><td>Цель закрыта без достижения, ритуал заполнен</td><td class="r-sub">средний</td></tr>
+        <tr><td>Еженедельный обзор проведён</td><td class="r-sub">средний</td></tr>
+        <tr><td>День тишины</td><td class="r-sub">средний</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="stack">
+    <div class="card">
+      <div class="card-h"><h3>Ограничители</h3></div>
+      <div class="row">Баланс уходит в минус<span class="r-end"><span class="chip bad">нет</span></span></div>
+      <div class="row">Кредит<span class="r-end"><span class="chip bad">не используется</span></span></div>
+      <div class="row">Питание штрафуется<span class="r-end"><span class="chip bad">нет</span></span></div>
+      <div class="row">Восстановление штрафуется<span class="r-end"><span class="chip bad">нет</span></span></div>
+      <div class="row">Пропуск обзора штрафуется<span class="r-end"><span class="chip bad">нет</span></span></div>
+      <div class="row">Штраф меньше награды<span class="r-end"><span class="chip ok">всегда</span></span></div>
+    </div>
+
+    <div class="card" style="border-color:var(--brass-dim)">
+      <div class="card-h" style="border-color:var(--brass-dim)"><h3 style="color:var(--brass)">Крупные награды — не здесь</h3></div>
+      <div class="note">Поездки и техника через баллы не покупаются. Они привязываются напрямую к завершению цели, с резервом, который копится параллельно.</div>
+      <a class="btn p" href="inventory.html" style="display:inline-block;margin-top:12px">Награды в списке желаемого</a>
+      <div class="hint">Балльная цена крупной покупки создаёт курс, инфляцию и соблазн кредита — всё, что из системы убрано намеренно.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Списание</h3></div>
+      <div class="row">Активный отдых и развлечения<span class="r-end">зона 5</span></div>
+      <div class="row">Потрачено за месяц<span class="r-end">6 000</span></div>
+      <div class="hint">Списание — это учёт, а не разрешение. Зона 5 имеет право на существование сама по себе, отдых не требует одобрения системы.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Что не штрафуется</h3></div>
+      <div class="note">Если день пропущен из-за исчерпанного бюджета энергии — это не пропуск, а корректное поведение системы. Штрафа нет.</div>
+    </div>
+  </div>
+</div>
+
+</main>
+</body>
+</html>

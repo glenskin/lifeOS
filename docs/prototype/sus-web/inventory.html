@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+<title>СУС — Инвентарь</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Расширение 4 · оптимизационный модуль</div>
+    <h1>Инвентарь</h1>
+    <div class="sub">14 позиций · 2 требуют внимания · опись имущества не ведётся</div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="btn">+ Регламент</button>
+    <button class="btn p">+ Инвентарь</button>
+  </div>
+</div>
+
+<div class="card" style="border-color:var(--brass-dim);margin-bottom:20px">
+  <div class="card-h" style="border-color:var(--brass-dim)"><h3 style="color:var(--brass)">Фильтр на вход</h3></div>
+  <div class="note">Вещь попадает в инвентарь, если верно хотя бы одно: требуется для цели · требует подготовки · <strong>может отказать</strong> · имеет срок замены · покупка проходит через фонд. Всё остальное — просто вещи.</div>
+</div>
+
+<div class="tabs" data-tabs="inv">
+  <button data-pane="have" aria-selected="true">В наличии · 14</button>
+  <button data-pane="want" aria-selected="false">Желаемое · 5</button>
+</div>
+
+<div class="pane" data-group="inv" data-pane="have">
+  <div class="card">
+    <div class="card-h"><h3>В наличии</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">по критичности</span></div>
+    <table>
+      <tr><th>Наименование</th><th style="width:100px">Назначение</th><th style="width:118px">Состояние</th><th style="width:106px">Критичность</th><th style="width:180px">Нужен для цели</th><th style="width:140px">Регламент</th><th style="width:90px">Следующее</th></tr>
+      <tr><td>Рабочий ноутбук</td><td><span class="chip">базовый</span></td><td><span class="chip warn">требует ремонта</span></td><td><span class="chip bad">блокирует цель</span></td><td class="r-sub">HTML-вёрстка · работа</td><td class="r-sub">чистка · раз в год</td><td><span class="chip bad">просрочено</span></td></tr>
+      <tr><td>Костюм представительский</td><td><span class="chip">экипировка</span></td><td><span class="chip ok">рабочее</span></td><td class="r-sub">терпимо</td><td class="r-sub">Выход на сообщество</td><td class="r-sub">химчистка · сезон</td><td class="mono r-sub">12.09</td></tr>
+      <tr><td>Спортивная форма</td><td><span class="chip">экипировка</span></td><td><span class="chip warn">под замену</span></td><td class="r-sub">терпимо</td><td class="r-sub">цикл kZ · силовая</td><td class="r-sub">—</td><td class="r-sub">—</td></tr>
+      <tr><td>Учебные материалы по языку</td><td><span class="chip">целевой</span></td><td><span class="chip ok">рабочее</span></td><td class="r-sub">терпимо</td><td class="r-sub">Английский до B1</td><td class="r-sub">—</td><td class="r-sub">—</td></tr>
+      <tr><td>Обувь деловая</td><td><span class="chip">экипировка</span></td><td><span class="chip ok">рабочее</span></td><td class="r-sub">терпимо</td><td class="r-sub">Выход на сообщество</td><td class="r-sub">чистка · перед встречей</td><td class="mono r-sub">05.08</td></tr>
+      <tr><td>Инструменты бытовые</td><td><span class="chip">базовый</span></td><td><span class="chip ok">рабочее</span></td><td class="r-sub">терпимо</td><td class="r-sub">— базовый, вне целей</td><td class="r-sub">смазка · раз в год</td><td class="mono r-sub">03.2027</td></tr>
+    </table>
+    <div class="hint">Ноутбук: состояние «требует ремонта», критичность «блокирует цель», обслуживание просрочено — три признака сразу, и все три идут в здоровье связанных целей. Регламент делает опись живой: у записи есть следующее действие, а не только факт существования.</div>
+  </div>
+
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card">
+      <div class="card-h"><h3>Требует действия</h3><span class="chip warn">2</span></div>
+      <div class="row"><span class="chip bad">критично</span> Ноутбук — ремонт или замена<span class="r-end">блокирует 2 цели</span></div>
+      <div class="row"><span class="chip warn">·</span> Спортивная форма — под замену<span class="r-end">в желаемом</span></div>
+    </div>
+    <div class="card">
+      <div class="card-h"><h3>Гардероб</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">разрез, не модуль</span></div>
+      <div class="row">Представительский комплект<span class="r-end"><span class="chip ok">готов</span></span></div>
+      <div class="row">Рабочий повседневный<span class="r-end"><span class="chip ok">готов</span></span></div>
+      <div class="row">Спортивный<span class="r-end"><span class="chip warn">замена</span></span></div>
+      <div class="hint">Работает асимметрично: плохо одетый теряет, хорошо одетый не выигрывает автоматически. Держать в порядке — да, вкладываться как в актив — нет.</div>
+    </div>
+  </div>
+</div>
+
+<div class="pane" data-group="inv" data-pane="want" hidden>
+  <div class="card">
+    <div class="card-h"><h3>Список желаемого</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">сверка с тактическим фондом 1-го числа</span></div>
+    <table>
+      <tr><th>Что</th><th style="width:190px">Что обслуживает</th><th style="width:90px">Цена</th><th style="width:230px">Условие</th><th style="width:120px">Резерв</th></tr>
+      <tr><td>Ноутбук на замену</td><td class="r-sub">HTML-вёрстка, работа</td><td class="num">120 000</td><td><span class="chip bad">потребность — без условия</span></td><td class="r-sub">через фонд</td></tr>
+      <tr><td>Поездка за рубеж</td><td class="r-sub">—</td><td class="num">180 000</td><td><span class="chip on">награда: закрытие цели «Английский до B1»</span></td><td class="mono">64 / 180 тыс</td></tr>
+      <tr><td>Спортивная форма</td><td class="r-sub">Физическая активность</td><td class="num">9 000</td><td><span class="chip warn">потребность — к дате</span></td><td class="r-sub">через фонд</td></tr>
+      <tr><td>Учебник по спецификациям</td><td class="r-sub">Английский до B1</td><td class="num">4 000</td><td><span class="chip warn">потребность — к дате</span></td><td class="r-sub">через фонд</td></tr>
+      <tr><td>Второй монитор</td><td class="r-sub">—</td><td class="num">28 000</td><td><span class="chip">когда-нибудь</span></td><td class="r-sub">—</td></tr>
+      <tr><td>Пианино</td><td class="r-sub">Творческое развитие · спящая</td><td class="num">90 000</td><td><span class="chip">когда-нибудь</span></td><td class="r-sub">—</td></tr>
+    </table>
+    <div class="divider"></div>
+    <div class="row">Свободно в тактическом фонде<span class="r-end">38 000</span></div>
+    <div class="row">Нужно сейчас — потребности<span class="r-end" style="color:var(--bad)">120 000</span></div>
+    <div class="row">Зарезервировано под награду<span class="r-end">64 000</span></div>
+    <div class="hint">Второй монитор не обслуживает ни одну цель — это желание, а не потребность. Тоже нормально, но приоритет другой.</div>
+  </div>
+
+  <div class="card" style="margin-top:16px;border-color:var(--brass-dim)">
+    <div class="card-h" style="border-color:var(--brass-dim)"><h3 style="color:var(--brass)">Активная награда</h3><span class="chip on">1 из 2</span></div>
+    <div style="font-family:'Golos Text';font-size:17px;font-weight:600;margin-bottom:4px">Поездка за рубеж</div>
+    <div class="r-sub" style="margin-bottom:12px">Условие: завершение цели «Английский до B1» · последний чек-поинт Last</div>
+    <div class="grid g2" style="gap:16px">
+      <div>
+        <div class="f-l">Прогресс цели</div>
+        <div class="bar"><i style="width:50%"></i></div>
+        <div class="bar-t"><span>2 из 4 чек-поинтов</span><span>50%</span></div>
+      </div>
+      <div>
+        <div class="f-l">Резерв накоплен</div>
+        <div class="bar"><i style="width:36%"></i></div>
+        <div class="bar-t"><span>64 000 из 180 000</span><span>36%</span></div>
+      </div>
+    </div>
+    <div class="hint">Резерв копится параллельно движению цели — к закрытию деньги уже будут. Обещание, которое нельзя выполнить, хуже отсутствия обещания.</div>
+    <div class="divider" style="margin:16px 0"></div>
+    <div class="f-l">Проверка перед назначением награды</div>
+    <div class="row">Отсутствие этой вещи мешает жить, работать или лечиться?<span class="r-end"><span class="chip ok">нет</span></span></div>
+    <div class="row">Это не еда, отдых и не восстановление?<span class="r-end"><span class="chip ok">верно</span></span></div>
+    <div class="row">Привязано к завершению цели, а не к ежедневным циклам?<span class="r-end"><span class="chip ok">верно</span></span></div>
+    <div class="hint">Если отсутствие вещи мешает работать — это потребность, а не награда. Назначить наградой необходимое значит отложить нужное и наказать себя ожиданием.</div>
+  </div>
+</div>
+
+</main>
+</body>
+</html>

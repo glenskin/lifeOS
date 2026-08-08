@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+
+<title>СУС — Контакты</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Уровень α · внешнее взаимодействие</div>
+    <h1>Контакты</h1>
+    <div class="sub">11 активных · 2 требуют пересмотра категории</div>
+  </div>
+  <button class="btn p">Новый контакт</button>
+</div>
+
+<div class="metrics" style="margin-bottom:20px">
+  <div class="metric"><div class="k">Фиолетовые</div><div class="v" style="color:var(--cat-violet)">3</div><div class="t">ключевые связи</div></div>
+  <div class="metric"><div class="k">Зелёные</div><div class="v" style="color:var(--cat-green)">5</div><div class="t">ситуативные</div></div>
+  <div class="metric"><div class="k">Бирюзовые</div><div class="v" style="color:var(--cat-turquoise)">2</div><div class="t">близкие</div></div>
+  <div class="metric"><div class="k">Оранжевые</div><div class="v" style="color:var(--cat-orange)">0</div><div class="t">координация</div></div>
+  <div class="metric"><div class="k">Красные</div><div class="v" style="color:var(--cat-red)">1</div><div class="t">не вступать</div></div>
+</div>
+
+<div class="card" style="margin-bottom:20px">
+  <div class="card-h"><h3>Режим поддержки</h3><span class="chip">🩵 бирюзовая и 🟠 оранжевая</span></div>
+  <div class="note" style="margin-bottom:12px">Для категорий, где связь поддерживается вне привязки к цели.</div>
+  <table>
+    <tr><th style="width:150px">Категория</th><th>Что входит</th><th style="width:210px">Периодичность</th></tr>
+    <tr><td><span class="cat c-turquoise">Бирюзовая</span></td><td>Выйти на связь · важные даты · участие в трудный момент</td><td class="r-sub">по поводу, не по расписанию</td></tr>
+    <tr><td><span class="cat c-orange">Оранжевая</span></td><td>Обратная связь по результату · поощрение за сделанное</td><td class="r-sub">по факту работы</td></tr>
+  </table>
+  <div class="divider"></div>
+  <div class="grid g2" style="gap:16px">
+    <div>
+      <div class="f-l">Сейчас в поддержке</div>
+      <div class="row"><span class="cat c-turquoise">М. И.</span><span class="r-end">давно не общались · 24 дня</span></div>
+      <div class="row"><span class="cat c-turquoise">Родные</span><span class="r-end">важная дата · 14.08</span></div>
+    </div>
+    <div>
+      <div class="f-l">Настройка</div>
+      <div class="row">Напоминать о важных датах<span class="r-end"><span class="chip on">да</span></span></div>
+      <div class="row">Напоминать «давно не общались»<span class="r-end"><span class="chip on">от 21 дня</span></span></div>
+      <div class="row">Оценка «как прошло»<span class="r-end"><span class="chip">не ведётся</span></span></div>
+    </div>
+  </div>
+  <div class="hint"><strong>Для оранжевой</strong> поддержка — управленческая обратная связь, привязанная к работе, и оттого уместна. <strong>Для бирюзовой</strong> — только напоминание о дате и о том, что давно не общались. Метрик, оценок «как прошло» и планов взаимодействия здесь нет намеренно: бескорыстные отношения не выдерживают превращения в задачу. Поздравление, отправленное чтобы закрыть пункт, перестаёт быть поздравлением.</div>
+</div>
+
+<div class="grid g-side">
+  <div class="card">
+    <div class="card-h"><h3>Список</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">по дате пересмотра</span></div>
+    <div class="tabs" data-tabs="cat" style="margin-bottom:12px">
+      <button data-pane="all" aria-selected="true">Все · 11</button>
+      <button data-pane="v" aria-selected="false">Фиолетовые · 3</button>
+      <button data-pane="g" aria-selected="false">Зелёные · 5</button>
+      <button data-pane="t" aria-selected="false">Бирюзовые · 2</button>
+      <button data-pane="o" aria-selected="false">Оранжевые · 0</button>
+      <button data-pane="r" aria-selected="false">Красные · 1</button>
+    </div>
+    <table>
+      <tr><th>Имя</th><th style="width:118px">Категория</th><th style="width:74px">Власть</th><th style="width:74px">Интерес</th><th style="width:112px">Пересмотр</th></tr>
+      <tr><td>А. П.</td><td><span class="cat c-violet">фиолетовая</span></td><td class="mono">9/10</td><td class="mono">6/10</td><td><span class="chip bad">просрочен</span></td></tr>
+      <tr><td>И. Л.</td><td><span class="cat c-violet">фиолетовая</span></td><td class="mono">7/10</td><td class="mono">3/10</td><td class="r-sub mono">квартал</td></tr>
+      <tr><td>Д. В.</td><td><span class="cat c-red">красная</span></td><td class="mono">—</td><td class="mono">—</td><td><span class="chip warn">через 12 дн.</span></td></tr>
+      <tr><td>Е. С.</td><td><span class="cat c-green">зелёная</span></td><td class="mono">4/10</td><td class="mono">8/10</td><td class="r-sub mono">по этапу цели</td></tr>
+      <tr><td>М. И.</td><td><span class="cat c-turquoise">бирюзовая</span></td><td class="mono">—</td><td class="mono">—</td><td class="r-sub mono">не пересматр.</td></tr>
+      <tr><td>С. К.</td><td><span class="cat c-yellow">жёлтая</span></td><td class="mono">—</td><td class="mono">—</td><td class="r-sub mono">по поводу</td></tr>
+    </table>
+    <div class="hint">Без даты пересмотра категория присваивается один раз и навсегда — зелёный, переставший быть полезным три года назад, останется зелёным.</div>
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h3>Карточка</h3><span class="cat c-violet">фиолетовая</span></div>
+
+    <label class="f-l">Имя</label>
+    <input type="text" value="А. П." style="margin-bottom:12px"/>
+
+    <div class="grid g2" style="gap:12px;margin-bottom:12px">
+      <div><label class="f-l">Категория</label>
+        <select><option>Фиолетовая</option><option>Зелёная</option><option>Жёлтая</option><option>Оранжевая</option><option>Бирюзовая</option><option>Красная</option></select></div>
+      <div><label class="f-l">Облик отношений</label>
+        <select><option>Взаимовыгодный</option><option>Корыстный</option><option>Бескорыстный</option></select></div>
+      <div><label class="f-l">Власть · 9</label><input type="range" min="1" max="10" value="9"/></div>
+      <div><label class="f-l">Интерес к моей цели · 6</label><input type="range" min="1" max="10" value="6"/></div>
+    </div>
+
+    <div class="hint" style="margin-top:0;margin-bottom:14px">Власть высокая, интерес средний → держать в курсе, не нагружать просьбами.</div>
+
+    <div class="grid g2" style="gap:12px;margin-bottom:12px">
+      <div><label class="f-l">Уровень легенды</label>
+        <select><option>L3 — образ под встречу</option><option>L2 — акцент</option><option>L1 — умолчание</option><option>L0 — открытость</option></select></div>
+      <div><label class="f-l">Торги</label>
+        <select><option>Осторожно — при равной позиции</option><option>Основной инструмент</option><option>Не применять</option></select></div>
+    </div>
+
+    <label class="f-l">Ценность связи</label>
+    <textarea style="margin-bottom:12px">Доступ к профильному сообществу. Привязка: цель «Выход на профильное сообщество», чек-поинт Second.</textarea>
+
+    <label class="f-l">Что уже сделал для него</label>
+    <textarea style="margin-bottom:12px">Передал разбор по смежной теме, без просьбы в ответ.</textarea>
+
+    <div class="divider"></div>
+    <h3 style="margin-bottom:10px">История взаимодействия <span class="chip" style="margin-left:6px">🟣 и 🟢</span></h3>
+    <table>
+      <tr><th style="width:64px">Дата</th><th>Что произошло</th><th style="width:96px">Как прошло</th></tr>
+      <tr><td class="mono r-sub">31.07</td><td>Обсудили доступ к сообществу</td><td><span class="chip ok">↑ лучше</span></td></tr>
+      <tr><td class="mono r-sub">18.07</td><td>Передал разбор по смежной теме</td><td><span class="chip ok">↑ лучше</span></td></tr>
+      <tr><td class="mono r-sub">02.07</td><td>Первая встреча, знакомство</td><td><span class="chip">→ так же</span></td></tr>
+      <tr><td class="mono r-sub">— </td><td colspan="2"><button class="btn" style="padding:2px 10px">+ Записать шаг</button></td></tr>
+    </table>
+    <div class="row" style="margin-top:6px">Прогресс за 5 записей<span class="r-end"><span class="chip ok">↑↑→</span>двигается</span></div>
+    <div class="hint">«Как прошло» — единственная оценка, и у неё три значения без шкал: сдвинулись отношения или нет. Устойчивое ↓ — сигнал пересмотреть категорию или модель поведения, а не давить сильнее.</div>
+
+    <div class="divider"></div>
+    <h3 style="margin-bottom:10px">Follow-up <span class="chip warn" style="margin-left:6px">24 часа</span></h3>
+    <label class="f-l">Что решили</label>
+    <textarea style="margin-bottom:10px;min-height:42px">Обсудили доступ к профильному сообществу. Готов представить в сентябре.</textarea>
+    <div class="grid g2" style="gap:12px;margin-bottom:12px">
+      <div><label class="f-l">Что должен я</label><input type="text" value="Прислать разбор по смежной теме"/></div>
+      <div><label class="f-l">Что должен другой</label><input type="text" value="Представить в сентябре"/></div>
+      <div><label class="f-l">Следующий шаг</label><input type="text" value="Напомнить о себе без просьбы"/></div>
+      <div><label class="f-l">Дата</label><input type="text" value="20.08.2026"/></div>
+    </div>
+
+    <div class="divider"></div>
+    <h3 style="margin-bottom:10px">Риски</h3>
+    <div class="row" style="padding:5px 0"><input type="checkbox" class="chk"/> Признаки утраты мотивации</div>
+    <div class="row" style="padding:5px 0"><input type="checkbox" class="chk"/> Взаимовыгода маскируется под близкие отношения</div>
+    <div class="row" style="padding:5px 0"><input type="checkbox" class="chk"/> Намерение подчинить</div>
+
+    <div class="divider"></div>
+    <div class="row">Последний контакт<span class="r-end">2 дня назад</span></div>
+    <div class="row">Следующий<span class="r-end">05.08</span></div>
+    <div class="row">Дата пересмотра категории<span class="r-end"><span class="chip bad">просрочен на 24 дн.</span></span></div>
+
+    <div style="display:flex;gap:8px;margin-top:14px">
+      <button class="btn">Отменить</button>
+      <button class="btn p" style="margin-left:auto">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+
+</main>
+</body>
+</html>

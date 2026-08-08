@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+<title>СУС — Программы</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Уровень α · метод</div>
+    <h1>Программы</h1>
+    <div class="sub">Как именно выполняется деятельность · 5 активных</div>
+  </div>
+  <button class="btn p">Новая программа</button>
+</div>
+
+<div class="card" style="border-color:var(--brass-dim);margin-bottom:20px">
+  <div class="card-h" style="border-color:var(--brass-dim)"><h3 style="color:var(--brass)">Три вопроса — три сущности</h3></div>
+  <table>
+    <tr><th style="width:170px"></th><th style="width:200px">Цель</th><th style="width:230px">Программа</th><th>Цикл</th></tr>
+    <tr><td class="r-sub">Отвечает на</td><td>что и зачем</td><td style="color:var(--brass)"><strong>как именно</strong></td><td>когда и как часто</td></tr>
+    <tr><td class="r-sub">Конечна</td><td>да, чек-поинтами</td><td>нет — пока применяется</td><td>нет</td></tr>
+    <tr><td class="r-sub">Прогресс</td><td>чек-поинты</td><td>прогрессия сложности</td><td>только регулярность</td></tr>
+  </table>
+  <div class="hint">Программу можно поменять, не трогая цель. И программа переживает цель: закрыл B1 — программа остаётся для B2.</div>
+</div>
+
+<div class="card" style="margin-bottom:20px">
+  <div class="card-h"><h3>Активные программы</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">по директивам</span></div>
+  <table>
+    <tr><th>Программа</th><th style="width:190px">Директива</th><th style="width:130px">Статус</th><th style="width:170px">Порождает циклы</th><th style="width:190px">Порождает цель</th></tr>
+    <tr><td><a href="#lang" style="border-bottom:1px solid var(--line)">Изучение языка</a></td><td class="r-sub">Раскрытие потенциала</td><td><span class="chip ok">работает</span></td><td class="r-sub">kI интеллектуальный</td><td class="r-sub">Английский до B1</td></tr>
+    <tr><td><a href="#food" style="border-bottom:1px solid var(--line)">Питание</a></td><td class="r-sub">Сохранение здоровья</td><td><span class="chip ok">работает</span></td><td class="r-sub">kF · kS · kT</td><td class="r-sub">—</td></tr>
+    <tr><td><a href="#sport" style="border-bottom:1px solid var(--line)">Физическая активность</a></td><td class="r-sub">Сохранение здоровья</td><td><span class="chip warn">на испытании · 3 нед</span></td><td class="r-sub">kP разминка · kZ зал</td><td class="r-sub">Прогрессия нагрузки</td></tr>
+    <tr><td>Распределение по фондам</td><td class="r-sub">Улучшение финансов</td><td><span class="chip ok">работает</span></td><td class="r-sub">месячное отчисление</td><td class="r-sub">Резервный фонд</td></tr>
+    <tr><td>Психогигиена</td><td class="r-sub">Психологическое состояние</td><td><span class="chip ok">работает</span></td><td class="r-sub">ежедневные практики</td><td class="r-sub">—</td></tr>
+  </table>
+  <div class="hint">Часть программ не порождает целей вообще — у поддержания жизнедеятельности нет конечной точки. Придумывать цель ради формы не нужно.</div>
+</div>
+
+<div class="card" id="sport" style="margin-bottom:20px">
+  <div class="card-h"><h3>Физическая активность · конфигурация</h3><span class="chip warn">на испытании</span></div>
+
+  <div class="grid g2" style="gap:16px;margin-bottom:16px">
+    <div><label class="f-l">Директива</label><select><option>Сохранение здоровья</option><option>Раскрытие потенциала</option></select></div>
+    <div><label class="f-l">Источник</label><select><option>Адаптирована</option><option>Заимствована как есть</option><option>Своя</option></select></div>
+  </div>
+
+  <div class="f-l">Принципы</div>
+  <div class="row" style="padding:5px 0"><span class="mono" style="color:var(--brass);font-size:11px">1</span> Регулярность важнее интенсивности</div>
+  <div class="row" style="padding:5px 0"><span class="mono" style="color:var(--brass);font-size:11px">2</span> Тренировка перед интеллектуальным блоком, не после</div>
+  <div class="row" style="padding:5px 0"><span class="mono" style="color:var(--brass);font-size:11px">3</span> Нагрузка держится на 6–7 из 10</div>
+
+  <div class="divider"></div>
+  <div class="f-l">Состав — какие циклы порождает</div>
+  <table>
+    <tr><th style="width:56px">ID</th><th>Цикл</th><th style="width:170px">Периодичность</th><th style="width:120px">Место</th><th style="width:96px">Стоимость</th></tr>
+    <tr><td class="mono r-sub">kP</td><td>Разминка<div class="r-sub">суставная · растяжка</div></td><td class="r-sub">ежедневно</td><td class="r-sub">дом</td><td class="mono">1</td></tr>
+    <tr><td class="mono r-sub">kZ</td><td>Силовая тренировка<div class="r-sub">по протоколу прогрессии</div></td><td class="r-sub">2–3 раза в неделю</td><td><span class="chip warn">зал · +2</span></td><td class="mono">3</td></tr>
+  </table>
+
+  <div class="divider"></div>
+  <div class="f-l">Прогрессия</div>
+  <table>
+    <tr><th style="width:80px">Ступень</th><th>Что меняется</th><th style="width:150px">Сложность</th><th style="width:130px">Достигнута</th></tr>
+    <tr><td class="mono r-sub">1</td><td>Освоение техники, минимальные веса</td><td><span class="chip">4 / 10</span></td><td><span class="chip ok">14.07</span></td></tr>
+    <tr><td class="mono r-sub">2</td><td>Рабочие веса, 3 подхода</td><td><span class="chip on">6 / 10</span></td><td><span class="chip on">текущая</span></td></tr>
+    <tr><td class="mono r-sub">3</td><td>Увеличение объёма</td><td><span class="chip">—</span></td><td class="r-sub">—</td></tr>
+  </table>
+  <div class="hint">Ступени прогрессии становятся чек-поинтами цели «Прогрессия нагрузки». Сложность 3 и ниже — поднимать, 9–10 — откатываться.</div>
+
+  <div class="divider"></div>
+  <div class="grid g2" style="gap:16px">
+    <div>
+      <div class="f-l">Испытание</div>
+      <div class="row" style="padding:5px 0">До<span class="r-end">01.09.2026</span></div>
+      <div class="row" style="padding:5px 0">Работает, если<span class="r-end">kZ выполнен ≥ 8 раз за месяц</span></div>
+      <div class="bar"><i style="width:58%"></i></div>
+      <div class="bar-t"><span>3 недели из 5</span><span>58%</span></div>
+    </div>
+    <div>
+      <div class="f-l">Пересмотр, если</div>
+      <div class="row" style="padding:5px 0">Сложность держится на 9–10<span class="r-end"><span class="chip ok">нет</span></span></div>
+      <div class="row" style="padding:5px 0">Прогрессия стоит 4 недели<span class="r-end"><span class="chip ok">нет</span></span></div>
+      <div class="row" style="padding:5px 0">Стоимость выше плановой<span class="r-end"><span class="chip warn">да, +2 за зал</span></span></div>
+    </div>
+  </div>
+
+  <div class="divider"></div>
+  <div class="f-l">Журнал изменений</div>
+  <div class="row"><span class="mono" style="color:var(--dim-2);font-size:11px">14.07</span> Ступень 1 закрыта, переход на рабочие веса<span class="r-end"><span class="chip ok">прогрессия</span></span></div>
+  <div class="row"><span class="mono" style="color:var(--dim-2);font-size:11px">02.07</span> Программа принята на испытание<span class="r-end"><span class="chip">старт</span></span></div>
+
+  <div style="display:flex;gap:8px;margin-top:16px">
+    <button class="btn">Остановить</button>
+    <button class="btn">Урезать до работающей части</button>
+    <button class="btn p" style="margin-left:auto">Сохранить</button>
+  </div>
+</div>
+
+<div class="grid g2">
+  <div class="card" id="food">
+    <div class="card-h"><h3>Питание</h3><span class="chip ok">работает</span></div>
+    <div class="note" style="margin-bottom:12px">Программа без цели: у поддержания жизнедеятельности нет конечной точки.</div>
+    <div class="f-l">Циклы</div>
+    <div class="row"><span class="id">kF</span> Пополнение провизии<span class="r-end">раз в неделю</span></div>
+    <div class="row"><span class="id">kS</span> Приготовление<span class="r-end">ежедневно</span></div>
+    <div class="row"><span class="id">kT</span> Хранение<span class="r-end">по факту</span></div>
+    <div class="divider" style="margin:12px 0"></div>
+    <div class="row">Критерий работоспособности<span class="r-end">приготовлено дома ≥ 5 дней в неделю</span></div>
+    <div class="row">Учёт<span class="r-end"><span class="chip">частотомер, вне баллов</span></span></div>
+    <div class="hint">Инструкции формируются из рецептов — внешний источник становится инструкцией напрямую.</div>
+  </div>
+
+  <div class="card" id="lang">
+    <div class="card-h"><h3>Изучение языка</h3><span class="chip ok">работает</span></div>
+    <div class="note" style="margin-bottom:12px">Программа порождает и цикл, и цель. Меняется независимо от цели.</div>
+    <div class="f-l">Принципы</div>
+    <div class="row" style="padding:5px 0">Упор на чтение спецификаций</div>
+    <div class="row" style="padding:5px 0">Ежедневно, короткими блоками</div>
+    <div class="divider" style="margin:12px 0"></div>
+    <div class="row">Порождает цикл<span class="r-end">kI интеллектуальный</span></div>
+    <div class="row">Порождает цель<span class="r-end">Английский до B1</span></div>
+    <div class="row">Сложность<span class="r-end"><span class="chip on">6 / 10</span></span></div>
+    <div class="divider" style="margin:12px 0"></div>
+    <div class="f-l">Журнал</div>
+    <div class="row"><span class="mono" style="color:var(--dim-2);font-size:11px">21.07</span> Меньше грамматики, больше чтения<span class="r-end"><span class="chip warn">смена метода</span></span></div>
+    <div class="hint">Смена программы — событие, а не провал цели. Цель осталась прежней, изменился метод.</div>
+  </div>
+</div>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+
+<title>СУС — События</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Уровень Ω / α · реактивность</div>
+    <h1>События</h1>
+    <div class="sub">Захват — сразу. Разбор — в обзоре.</div>
+  </div>
+  <div style="display:flex;gap:14px;align-items:flex-end">
+    <div style="text-align:right">
+      <div class="mono" style="font-size:10px;letter-spacing:.11em;color:var(--dim-2)">НЕ РАЗОБРАНО</div>
+      <div style="font-family:'Golos Text';font-size:24px;font-weight:600;line-height:1.1">3</div>
+    </div>
+    <button class="btn p" onclick="document.getElementById('novoe').open=true">+ Событие</button>
+  </div>
+</div>
+
+<details id="novoe" class="card" style="margin-bottom:20px;border-color:var(--brass-dim)">
+  <summary class="card-h" style="cursor:pointer;list-style:none;margin-bottom:0;border-color:var(--brass-dim)"><h3 style="color:var(--brass)">Записать событие</h3><span class="chip">5 секунд</span></summary>
+  <div style="margin-top:14px">
+    <label class="f-l">Что произошло</label>
+    <textarea placeholder="Одна строка. Классифицировать и решать — потом."></textarea>
+    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+      <button class="btn" title="Произошло извне и не зависело от тебя: звонок, перенос встречи, изменившиеся условия. Ловится перехватом.">Внешнее</button>
+      <button class="btn" title="Возникло изнутри: передумал, обнаружил ошибку в плане, изменились твои обстоятельства.">Внутреннее</button>
+      <button class="btn" title="Выполнение показало, что цель ведёт не туда: чек-поинт не приближает, смысл не формулируется, стоимость выше плановой. Единственный канал снизу вверх.">β-сигнал</button>
+      <button class="btn p" style="margin-left:auto">Записать</button>
+    </div>
+    <div style="margin-top:12px">
+      <label class="f-l">Связать с целью — необязательно</label>
+      <select><option>Не знаю, определю при разборе</option><option>Английский до B1</option><option>Выход на профильное сообщество</option><option>Резервный фонд</option><option>Ни с какой</option></select>
+    </div>
+    <div class="grid g3" style="gap:12px;margin-top:14px">
+      <div style="padding:8px 10px;background:var(--graphite);border-radius:var(--r)"><div style="font-weight:600;font-size:12px;margin-bottom:2px">Внешнее</div><div class="note" style="font-size:11.5px">Произошло извне: звонок, перенос, изменившиеся условия</div></div>
+      <div style="padding:8px 10px;background:var(--graphite);border-radius:var(--r)"><div style="font-weight:600;font-size:12px;margin-bottom:2px">Внутреннее</div><div class="note" style="font-size:11.5px">Передумал, нашёл ошибку в плане, изменились обстоятельства</div></div>
+      <div style="padding:8px 10px;background:var(--graphite);border-radius:var(--r)"><div style="font-weight:600;font-size:12px;margin-bottom:2px">β-сигнал</div><div class="note" style="font-size:11.5px">Выполнение показало, что цель ведёт не туда</div></div>
+    </div>
+    <div class="hint">Захват отделён от разбора намеренно: здесь фиксируется факт, а эхо и решение определяются в обзоре. Прототип 2019 года требовал реакции сразу, и структура этого не выдержала.<br/><br/><strong>Связь с целью необязательна при захвате</strong> — если сразу понятно, поставь; если нет, «не знаю» это нормальный ответ. Идеология событий именно в том, что событие проявляется через эхо на цели, но определять эхо в момент захвата дорого.</div>
+  </div>
+</details>
+
+<div class="grid g-side">
+  <div class="stack">
+
+    <div class="card">
+      <div class="card-h"><h3>Не разобрано</h3><button class="btn" style="padding:3px 10px">Разобрать все</button></div>
+
+      <div class="row" style="align-items:flex-start;padding:12px 0">
+        <span class="chip bad">Ω</span>
+        <div style="flex:1">
+          <div>Изменились условия по договору</div>
+          <div class="r-sub">Внешнее · перехват · вчера</div>
+          <div class="note" style="margin-top:6px;font-size:12px">Эхо: Улучшение финансов → Резервный фонд → операции FA, FC. Требует внеочередного финансового прогноза.</div>
+        </div>
+        <span class="r-end"><button class="btn" style="padding:3px 10px">Ω-решение</button></span>
+      </div>
+
+      <div class="row" style="align-items:flex-start;padding:12px 0">
+        <span class="chip warn">α</span>
+        <div style="flex:1">
+          <div>Перенесли встречу на четверг</div>
+          <div class="r-sub">Внешнее · перехват · 2 дня назад</div>
+          <div class="note" style="margin-top:6px;font-size:12px">Эхо: Выход на профильное сообщество → операция SA смещается. Чек-поинты не затронуты.</div>
+        </div>
+        <span class="r-end"><button class="btn" style="padding:3px 10px" onclick="document.getElementById('razbor').open=true">Разобрать</button></span>
+      </div>
+
+      <div class="row" style="align-items:flex-start;padding:12px 0">
+        <span class="chip">β!</span>
+        <div style="flex:1">
+          <div>Чек-поинт Third не приближает к цели</div>
+          <div class="r-sub">β-сигнал · снизу вверх · 4 дня назад</div>
+          <div class="note" style="margin-top:6px;font-size:12px">Обнаружено при выполнении: переписка без правок не проверяет чтение спецификаций. Возможна пересборка чек-поинтов.</div>
+        </div>
+        <span class="r-end"><button class="btn" style="padding:3px 10px" onclick="document.getElementById('razbor').open=true">Разобрать</button></span>
+      </div>
+
+      <details id="razbor" style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px">
+        <summary style="cursor:pointer;list-style:none" class="f-l">Форма разбора · открывается по кнопке «Разобрать»</summary>
+        <div style="margin-top:12px">
+          <div class="grid g2" style="gap:12px;margin-bottom:12px">
+            <div><label class="f-l">Тип</label><select><option>α — затрагивает директиву</option><option>Ω — затрагивает главную цель</option><option>β — только выполнение</option><option>Без последствий</option></select></div>
+            <div><label class="f-l">Источник</label><select><option>Внешнее · перехват</option><option>Внутреннее</option><option>β-сигнал</option></select></div>
+          </div>
+          <label class="f-l">Что затронуто</label>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;margin-top:5px">
+            <span class="chip on">Выход на сообщество</span><span class="chip">Соц. статус</span><span class="chip">операция SA</span>
+            <button class="btn" style="padding:2px 10px">+ добавить</button>
+          </div>
+          <label class="f-l">Эхо — что задето ниже</label>
+          <textarea style="margin-bottom:12px;min-height:44px">Операция SA смещается на четверг. Чек-поинты не затронуты.</textarea>
+          <div class="grid g2" style="gap:12px">
+            <div><label class="f-l">Решение</label><select><option>Сдвиг операции</option><option>Перепланирование цели</option><option>Ветвление</option><option>Внеочередной финансовый прогноз</option><option>Без последствий</option></select></div>
+            <div><label class="f-l">Когда</label><select><option>В обзор, воскресенье</option><option>Сейчас — не ждёт</option></select></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:14px">
+            <button class="btn">В архив без последствий</button>
+            <button class="btn p" style="margin-left:auto">Записать разбор</button>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Разобрано за месяц</h3></div>
+      <table>
+        <tr><th style="width:44px">Тип</th><th>Событие</th><th style="width:190px">Итог</th><th style="width:74px">Дата</th></tr>
+        <tr><td><span class="chip">α</span></td><td>Методика не давала прогресса в чтении</td><td class="r-sub">перепланирование</td><td class="mono r-sub">21.07</td></tr>
+        <tr><td><span class="chip">β!</span></td><td>Сектор дороже плановой оценки</td><td class="r-sub">стоимость 2 → 3</td><td class="mono r-sub">14.07</td></tr>
+        <tr><td><span class="chip">α</span></td><td>Входящее предложение о сотрудничестве</td><td class="r-sub">проверено, отклонено</td><td class="mono r-sub">09.07</td></tr>
+        <tr><td><span class="chip">α</span></td><td>Сдвинулся график поставки</td><td class="r-sub">без последствий</td><td class="mono r-sub">03.07</td></tr>
+      </table>
+    </div>
+
+  </div>
+
+  <div class="stack">
+    <details class="card">
+      <summary class="card-h" style="cursor:pointer;list-style:none;margin-bottom:0"><h3>Как расходится эхо</h3><span class="chip">справка</span></summary>
+      <div style="margin-top:12px"></div>
+      <div style="font-family:'IBM Plex Mono',monospace;font-size:11.5px;line-height:1.9;color:var(--dim)">
+        <div><span style="color:var(--bad)">Ω</span> событие</div>
+        <div style="padding-left:12px">└─ главная цель</div>
+        <div style="padding-left:24px">└─ <span style="color:var(--chalk)">все директивы</span></div>
+        <div style="padding-left:36px">└─ цели → чек-поинты → операции</div>
+        <div style="margin-top:10px"><span style="color:var(--warn)">α</span> событие</div>
+        <div style="padding-left:12px">└─ одна директива</div>
+        <div style="padding-left:24px">└─ <span style="color:var(--chalk)">её цели</span> → операции</div>
+        <div style="margin-top:10px"><span style="color:var(--brass)">β!</span> сигнал</div>
+        <div style="padding-left:12px">↑ операция</div>
+        <div style="padding-left:24px">↑ <span style="color:var(--chalk)">цель</span></div>
+        <div style="padding-left:36px">↑ директива</div>
+      </div>
+      <div class="hint">Эхо идёт сверху вниз. β-сигнал — единственный канал снизу вверх: выполнение показывает, что цель ведёт не туда.</div>
+    </details>
+
+    <div class="card">
+      <div class="card-h"><h3>Как система реагирует</h3></div>
+      <div style="padding:10px 12px;background:var(--graphite);border-radius:var(--r);margin-bottom:10px">
+        <div style="font-weight:600;margin-bottom:3px">Перехват <span class="chip on" style="margin-left:6px">всегда включён</span></div>
+        <div class="note">Фоновая классификация внешних событий. Отвечает на <strong>один вопрос</strong>: затрагивает это цель или нет.</div>
+        <div class="note" style="margin-top:8px;color:var(--dim-2)">Ничего не решает, не перепланирует и не прерывает работу. Решение принимается в обзоре.</div>
+      </div>
+      <div style="padding:10px 12px;background:var(--graphite);border-radius:var(--r)">
+        <div style="font-weight:600;margin-bottom:3px">Оперативная корректировка <span class="chip" style="margin-left:6px">выключена</span></div>
+        <div class="note">Пересборка плана на лету внутри выполняемой цели. Включается только вместе с прецизионным режимом — это mk1, дорого по энергии.</div>
+      </div>
+      <div class="divider" style="margin:14px 0"></div>
+      <div class="row">Событий за неделю<span class="r-end">11</span></div>
+      <div class="row">Из них затронули цели<span class="r-end">3</span></div>
+    </div>
+  </div>
+</div>
+
+</main>
+</body>
+</html>

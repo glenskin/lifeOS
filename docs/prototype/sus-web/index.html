@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+
+<title>СУС — Сегодня</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Уровень β · выполнение</div>
+    <h1>Сегодня</h1>
+    <div class="sub">Воскресенье, 2 августа 2026 · день обзора</div>
+  </div>
+  <div style="text-align:right">
+    <div class="mono" style="font-size:10px;letter-spacing:.11em;color:var(--dim-2)">БЮДЖЕТ ЭНЕРГИИ</div>
+    <div style="font-family:'Golos Text';font-size:24px;font-weight:600;line-height:1.1">7 <span style="color:var(--dim-2);font-size:14px">/ 11</span></div>
+  </div>
+</div>
+
+<div class="grid g-side">
+  <div class="stack">
+
+    <div class="card" style="border-color:var(--brass-dim);margin-bottom:20px">
+      <div class="card-h" style="border-color:var(--brass-dim)"><h3 style="color:var(--brass)">Фокус дня</h3><span class="chip on">стоимость 2</span></div>
+      <div style="font-family:'Golos Text';font-size:17px;font-weight:600;margin-bottom:4px">Разбор темы: первое начало термодинамики</div>
+      <div class="r-sub">Английский до B1 → чек-поинт Third · если сегодня будет сделано только одно — это</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Операции на сегодня</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">4 операции · 2 цели</span></div>
+      <div class="row">
+        <input type="checkbox" class="chk sec" checked data-cost="1"/>
+        <span class="id">FA</span> Записаться на приём — звонок
+        <span class="r-end"><span class="chip">контакт</span><span>1</span></span>
+      </div>
+      <div class="row">
+        <input type="checkbox" class="chk sec" checked data-cost="2"/>
+        <span class="id">FB</span> Разбор темы: первое начало термодинамики
+        <span class="r-end"><span class="chip">работа</span><span>2</span></span>
+      </div>
+      <div class="row" style="align-items:flex-start">
+        <input type="checkbox" class="chk sec" data-cost="3" style="margin-top:4px"/>
+        <div style="flex:1">
+          <div><span class="id">SA</span> Подготовка к встрече — сбор материалов</div>
+          <div class="r-sub" style="margin-top:3px">Микроверсия: выписать три вопроса · <a href="#" style="color:var(--brass);border-bottom:1px solid var(--brass-dim)">выполнить минимум</a></div>
+        </div>
+        <span class="r-end"><span class="chip">работа</span><span class="chip on">mk1</span><span>3</span></span>
+      </div>
+      <div class="row">
+        <input type="checkbox" class="chk sec" data-cost="1"/>
+        <span class="id">SB</span> Забрать заказ <span class="chip">#одна-поездка</span><span class="chip">#пока-жду</span>
+        <span class="r-end"><span class="chip">работа</span><span>1</span></span>
+      </div>
+      <div class="fuel" id="fuel"></div>
+      <div class="bar-t"><span id="fuel-t"></span><span id="fuel-s">норма</span></div>
+      <div class="hint" id="fuel-hint"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Циклы</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">k1 → k2 · k3 → k4</span></div>
+      <details open>
+        <summary class="row" style="cursor:pointer;list-style:none"><input type="checkbox" class="chk" checked onclick="event.stopPropagation()"/><span class="id">kM</span> Утренний блок<span class="r-end"><span class="chip warn">1 замена</span>07:30</span></summary>
+        <div style="padding-left:26px;border-left:1px solid var(--line);margin:4px 0 8px 6px">
+          <div class="row" style="padding:4px 0"><span class="id">kMA</span> Разминка<span class="r-end"><span class="chip ok">выполнено</span></span></div>
+          <div class="row" style="padding:4px 0"><span class="id">kMB</span> <span class="strike" style="text-decoration:line-through">Стретчинг</span> → Китайская гимнастика<span class="r-end"><span class="chip warn">замена на сегодня</span></span></div>
+          <div class="row" style="padding:4px 0"><span class="id">kMC</span> Вода<span class="r-end"><span class="chip ok">выполнено</span></span></div>
+          <div style="display:flex;gap:6px;margin-top:8px"><button class="btn" style="padding:3px 10px">Заменить операцию</button><button class="btn" style="padding:3px 10px">Пропустить одну</button></div>
+        </div>
+      </details>
+      <details>
+        <summary class="row" style="cursor:pointer;list-style:none"><input type="checkbox" class="chk" checked onclick="event.stopPropagation()"/><span class="id">kI</span> Интеллектуальный блок<span class="r-end">09:00</span></summary>
+        <div style="padding-left:26px;border-left:1px solid var(--line);margin:4px 0 8px 6px">
+          <div class="row" style="padding:4px 0"><span class="id">kIA</span> Разбор темы<span class="r-end"><span class="chip ok">выполнено</span></span></div>
+          <div class="row" style="padding:4px 0"><span class="id">kIB</span> Практика чтения<span class="r-end"><span class="chip ok">выполнено</span></span></div>
+        </div>
+      </details>
+      <div class="row"><input type="checkbox" class="chk"/><span class="id">kP</span> Физическая активность — разминка<span class="r-end"><span class="chip">ежедневно</span>дома</span></div>
+      <div class="row"><input type="checkbox" class="chk"/><span class="id">kZ</span> Силовая тренировка<span class="r-end"><span class="chip">2–3 / нед</span><span class="chip warn">зал · +2</span></span></div>
+      <div class="row"><input type="checkbox" class="chk"/><span class="id">kV</span> Вечерний блок<span class="r-end">21:00</span></div>
+      <div class="hint">Цикл — шаблон, сегодняшнее выполнение — экземпляр. Замена операции меняет только сегодня; шаблон остаётся. Если та же замена повторится трижды — это новая норма, разбирается в обзоре.<br/>Зал добавляет +2 к стоимости за счёт профиля места: шум, люди, ожидание оборудования.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Маршрут дня</h3><span class="chip">группировка #одна-поездка</span></div>
+      <div class="row"><span class="mono" style="color:var(--dim-2);font-size:11px">1</span> Пункт выдачи заказов<span class="r-end"><span class="chip">место</span>SB · HTML-вёрстка</span></div>
+      <div class="row"><span class="mono" style="color:var(--dim-2);font-size:11px">2</span> Поликлиника — запись на приём<span class="r-end"><span class="chip warn">внешняя система</span>FA</span></div>
+      <div class="hint">Это <strong>группировка операций по месту</strong>, а не список внешних систем. Внешняя система может оказаться одной из точек, но блок про другое: две операции из разных целей сгруппированы в один выход. Оси группировки — место, инвентарь, человек, ожидание.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Факторы нагрузки</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">18 / 30</span></div>
+      <div class="row">Очередь во внешней системе<span class="r-end"><span class="chip warn">три фактора сразу</span>7</span></div>
+      <div class="row">Шум в помещении<span class="r-end"><span class="chip">сенсорная</span>5</span></div>
+      <div class="row">Монотонная работа с концентрацией<span class="r-end"><span class="chip">однородность</span>6</span></div>
+      <div class="hint">Однородность — самый невыгодный расход: концентрация тратится, но результата не добавляет.</div>
+      <button class="btn" style="margin-top:12px;width:100%">Что повлияло сегодня?</button>
+    </div>
+
+  </div>
+
+  <div class="stack">
+
+    <div class="card">
+      <div class="card-h"><h3>Записать событие</h3><button class="btn p" style="padding:2px 12px;font-size:16px;line-height:1.2" title="Быстрый захват">+</button></div>
+      <label class="f-l" for="ev">Что произошло</label>
+      <textarea id="ev" placeholder="Одна строка. Разбор — в воскресенье, не сейчас."></textarea>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+        <button class="btn">Внешнее</button>
+        <button class="btn">Внутреннее</button>
+        <button class="btn">β-сигнал</button>
+        <button class="btn p" style="margin-left:auto">Записать</button>
+      </div>
+      <div class="hint">Захват занимает секунды. Классификация и решение — в обзоре.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Люди сегодня</h3><a class="link" href="contacts.html">Контакты →</a></div>
+      <div class="row"><span class="cat c-violet">А. П.</span> Встреча · подготовка<span class="r-end"><span class="chip on">15:00</span></span></div>
+      <div class="row"><span class="cat c-green">Е. С.</span> Ответить на предложение<span class="r-end"><span class="chip">SA · контакт</span></span></div>
+      <div class="row"><span class="cat c-turquoise">М. И.</span> Follow-up просрочен<span class="r-end"><span class="chip warn">2 дня</span></span></div>
+      <div class="hint">Операции вида «контакт» привязаны и ко времени, и к человеку — в общем списке они теряются. Здесь же видны просроченные follow-up.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Не разобрано</h3><a class="link" href="events.html">Все события →</a></div>
+      <div class="row"><span class="chip warn">α</span> Перенесли встречу на четверг<span class="r-end">2 дн.</span></div>
+      <div class="row"><span class="chip">β!</span> Чек-поинт не приближает к цели<span class="r-end">4 дн.</span></div>
+      <div class="row"><span class="chip bad">Ω</span> Изменились условия по договору<span class="r-end">вчера</span></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Активные режимы</h3></div>
+      <div class="row">Прецизионность<span class="r-end"><span class="chip">выключена</span></span></div>
+      <div class="row">Социальная дистанция<span class="r-end"><span class="chip">выключена</span></span></div>
+      <div class="row">Оперативная корректировка<span class="r-end"><span class="chip">выключена</span></span></div>
+    </div>
+
+    <div class="card" style="border-color:var(--brass-dim)">
+      <div class="card-h" style="border-color:var(--brass-dim)"><h3 style="color:var(--brass)">Сегодня воскресенье</h3></div>
+      <div class="note">Обзор не проведён. Три события ждут разбора, финансовая сверка не сделана.</div>
+      <a class="btn p" href="review.html" style="display:inline-block;margin-top:12px">Начать обзор</a>
+    </div>
+
+  </div>
+</div>
+
+<script>
+(function(){
+  var secs=[].slice.call(document.querySelectorAll('.sec')), budget=11, fuel=document.getElementById('fuel');
+  function draw(){
+    var planned=0, spent=0;
+    secs.forEach(function(s){var c=+s.dataset.cost; planned+=c; if(s.checked) spent+=c;});
+    fuel.innerHTML='';
+    var cells=Math.max(budget,planned);
+    for(var i=1;i<=cells;i++){
+      var b=document.createElement('span');
+      if(i>budget) b.className='o'; else if(i<=spent) b.className='f';
+      fuel.appendChild(b);
+    }
+    document.getElementById('fuel-t').textContent='израсходовано '+spent+' · запланировано '+planned+' · бюджет '+budget;
+    var over=planned>budget;
+    document.getElementById('fuel-s').textContent = over ? 'превышение' : 'норма';
+    document.getElementById('fuel-s').style.color = over ? 'var(--bad)' : 'var(--dim-2)';
+    var h=document.getElementById('fuel-hint');
+    h.textContent = over
+      ? 'План превышает бюджет на '+(planned-budget)+'. Переносить, а не «постараться успеть».'
+      : 'Бюджет не превышен. Сектор стоимостью 3 включает режим mk1 — ставить на первую половину дня.';
+    h.style.borderLeftColor = over ? 'var(--bad)' : 'var(--brass-dim)';
+  }
+  secs.forEach(function(s){s.addEventListener('change',draw);}); draw();
+})();
+</script>
+
+</main>
+</body>
+</html>
