@@ -1,111 +1,131 @@
-:root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
+/* Токены и компоненты — перенесены из docs/prototype/sus-web/css/style.css.
+   Шрифты не подгружаются с внешнего хоста (правило «никаких внешних
+   запросов»): имена сохранены, чтобы локальные файлы шрифтов можно было
+   подключить позже без переписывания стилей. */
+:root{
+  --graphite:#14161a;
+  --slate:#1b1f25;
+  --slate-hi:#22272e;
+  --line:#2c333c;
+  --chalk:#e8e5df;
+  --dim:#868d97;
+  --dim-2:#5e666f;
+  --brass:#c9a227;
+  --brass-dim:#8a7020;
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
+  --ok:#5f9e6e;
+  --warn:#c8853f;
+  --bad:#c0574f;
 
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-
-  @media (max-width: 1024px) {
-    font-size: 16px;
-  }
+  --r:3px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
+*{box-sizing:border-box;margin:0;padding:0}
 
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
+html{-webkit-text-size-adjust:100%}
+
+body{
+  background:var(--graphite);
+  color:var(--chalk);
+  font-family:'Onest',system-ui,sans-serif;
+  font-size:14px;
+  line-height:1.55;
+  min-height:100vh;
 }
 
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-}
+h1,h2,h3,h4{font-family:'Golos Text',system-ui,sans-serif;font-weight:600;line-height:1.2}
+h1{font-size:26px;letter-spacing:-.02em}
+h3{font-size:13px;text-transform:uppercase;letter-spacing:.09em;color:var(--dim);font-weight:600}
 
-body {
-  margin: 0;
-}
+a{color:inherit;text-decoration:none}
 
-h1,
-h2 {
-  font-family: var(--heading);
-  font-weight: 500;
-  color: var(--text-h);
-}
+.mono{font-family:'IBM Plex Mono',ui-monospace,monospace}
 
-h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
-  }
-}
-h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
-  margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
-}
-p {
-  margin: 0;
-}
+:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
 
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
-}
+/* ---------- SHELL ---------- */
+.main{max-width:760px;margin:0 auto;padding:26px 20px 60px}
 
-code {
-  font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
+.top{display:flex;justify-content:space-between;align-items:flex-end;
+  gap:20px;padding-bottom:16px;border-bottom:1px solid var(--line);margin-bottom:24px;flex-wrap:wrap}
+.top .sub{color:var(--dim);font-size:13px;margin-top:3px}
+.eyebrow{font-family:'IBM Plex Mono',monospace;font-size:10px;letter-spacing:.16em;
+  color:var(--brass);text-transform:uppercase;margin-bottom:6px}
+
+/* ---------- NAV ---------- */
+.tabs{display:flex;gap:0;border-bottom:1px solid var(--line);margin-bottom:20px;flex-wrap:wrap}
+.tabs a{background:none;border:none;border-bottom:2px solid transparent;color:var(--dim);
+  font-family:'Onest',sans-serif;font-size:13px;padding:8px 15px;cursor:pointer;transition:.12s;display:inline-block}
+.tabs a:hover{color:var(--chalk)}
+.tabs a.on{color:var(--chalk);border-bottom-color:var(--brass)}
+
+/* ---------- CARD ---------- */
+.card{background:var(--slate);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px}
+.card + .card{margin-top:16px}
+.card-h{display:flex;justify-content:space-between;align-items:baseline;
+  gap:12px;margin-bottom:12px;padding-bottom:9px;border-bottom:1px solid var(--line)}
+.card-h .link{font-size:12px;color:var(--dim)}
+.card-h .link:hover{color:var(--brass)}
+
+.stack{display:flex;flex-direction:column;gap:16px}
+.divider{height:1px;background:var(--line);margin:20px 0}
+
+/* ---------- ROWS ---------- */
+.row{display:flex;align-items:center;gap:11px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.row:last-child{border-bottom:none}
+.row .r-end{margin-left:auto;display:flex;align-items:center;gap:10px;
+  font-family:'IBM Plex Mono',monospace;font-size:11.5px;color:var(--dim)}
+.row .r-sub{color:var(--dim);font-size:12px}
+
+.id{font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--dim-2);
+  border:1px solid var(--line);border-radius:2px;padding:1px 5px;flex:0 0 auto}
+
+/* ---------- CHIPS ---------- */
+.chip{font-family:'IBM Plex Mono',monospace;font-size:10px;letter-spacing:.06em;
+  text-transform:uppercase;padding:2px 7px;border-radius:2px;
+  border:1px solid var(--line);color:var(--dim);white-space:nowrap;flex:0 0 auto}
+.chip.on{border-color:var(--brass-dim);color:var(--brass)}
+.chip.ok{border-color:var(--ok);color:var(--ok)}
+.chip.warn{border-color:var(--warn);color:var(--warn)}
+.chip.bad{border-color:var(--bad);color:var(--bad)}
+
+/* ---------- FUEL (бюджет энергии) ---------- */
+.fuel{display:flex;gap:3px;margin-top:10px}
+.fuel span{flex:1;height:15px;border-radius:1px;background:var(--graphite);border:1px solid var(--line)}
+.fuel span.f{background:var(--brass);border-color:var(--brass)}
+.fuel span.o{background:var(--bad);border-color:var(--bad)}
+.bar-t{display:flex;justify-content:space-between;font-family:'IBM Plex Mono',monospace;
+  font-size:10.5px;color:var(--dim-2);margin-top:5px}
+
+/* ---------- FORM ---------- */
+.f-l{font-family:'IBM Plex Mono',monospace;font-size:9.5px;letter-spacing:.11em;
+  text-transform:uppercase;color:var(--dim-2);display:block;margin-bottom:5px}
+input[type=text],input[type=date],textarea,select{width:100%;background:var(--graphite);border:1px solid var(--line);
+  border-radius:var(--r);color:var(--chalk);font-family:'Onest',sans-serif;font-size:13px;padding:7px 9px}
+textarea{resize:vertical;min-height:62px;line-height:1.5}
+.btn{background:var(--graphite);border:1px solid var(--line);color:var(--chalk);
+  font-family:'Onest',sans-serif;font-size:12.5px;padding:6px 14px;border-radius:var(--r);cursor:pointer;transition:.12s}
+.btn:hover{border-color:var(--brass-dim);color:var(--brass)}
+.btn.p{border-color:var(--brass-dim);color:var(--brass)}
+.btn.p:hover{background:var(--brass);color:var(--graphite)}
+
+.chk{appearance:none;width:14px;height:14px;flex:0 0 14px;border:1px solid var(--line);
+  border-radius:2px;background:var(--graphite);cursor:pointer;position:relative}
+.chk:checked{border-color:var(--brass);background:var(--brass)}
+.chk:checked::after{content:'';position:absolute;left:4px;top:1px;width:4px;height:8px;
+  border:solid var(--graphite);border-width:0 2px 2px 0;transform:rotate(45deg)}
+
+.field-row{display:grid;gap:12px;grid-template-columns:1fr 1fr;margin-bottom:12px}
+.field{margin-bottom:12px}
+
+/* ---------- MISC ---------- */
+.note{font-size:12.5px;color:var(--dim);line-height:1.6}
+.hint{border-left:2px solid var(--brass-dim);padding:8px 0 8px 12px;color:var(--dim);font-size:12.5px;margin-top:12px}
+.empty{color:var(--dim-2);font-size:13px;padding:18px 0;text-align:center}
+
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+@media (max-width:600px){
+  .field-row{grid-template-columns:1fr}
+  .main{padding:20px 14px 50px}
 }

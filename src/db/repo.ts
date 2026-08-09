@@ -20,7 +20,7 @@ export type NewGoal = Omit<Goal, 'id'> & { id?: string }
 export async function createGoal(input: NewGoal): Promise<string> {
   const goal: Goal = { ...input, id: input.id ?? crypto.randomUUID() }
   if (goal.status === 'активна') {
-    const check = await canAddGoal(goal.depth)
+    const check = await canAddGoal(goal.depth, goal.influence)
     if (!check.ok) throw new Error(check.reason)
   }
   await db.goals.add(goal)
@@ -136,6 +136,10 @@ export async function listOperationsByCheckpoint(checkpointId: string): Promise<
 
 export async function listOperationsByCycleDay(cycleDayId: string): Promise<Operation[]> {
   return db.operations.where('cycleDayId').equals(cycleDayId).toArray()
+}
+
+export async function listOperationsByPlannedDate(plannedFor: string): Promise<Operation[]> {
+  return db.operations.where('plannedFor').equals(plannedFor).toArray()
 }
 
 export async function updateOperation(

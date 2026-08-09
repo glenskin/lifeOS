@@ -7,7 +7,7 @@
  */
 
 import { db, LIMITS } from './schema'
-import type { Day, Goal, Operation, Procedure, Contact } from './schema'
+import type { Day, Goal, Influence, Operation, Procedure, Contact } from './schema'
 
 /* ────────────────────────────────────────────────────────────
    Бюджет дня
@@ -181,13 +181,28 @@ export async function computeGoalHealth(goal: Goal, today: string): Promise<Heal
 }
 
 /* ────────────────────────────────────────────────────────────
-   Лимит целей
+   Лимит целей.
+   Считается только по целям типа «улучшение»: «поддержание» и
+   «предотвращение» возникают по необходимости, а не по выбору,
+   и при общем лимите вытеснили бы цели роста (см. Главная_цель.md).
    ──────────────────────────────────────────────────────────── */
 
-export async function canAddGoal(depth: number): Promise<{ ok: boolean; reason?: string }> {
-  const active = await db.goals.where('status').equals('активна').toArray()
+export async function canAddGoal(
+  depth: number,
+  influence: Influence,
+): Promise<{ ok: boolean; reason?: string }> {
+  if (influence !== 'улучшение') return { ok: true }
+
+  const active = await db.goals
+    .where('status')
+    .equals('активна')
+    .filter((g) => g.influence === 'улучшение')
+    .toArray()
   if (active.length >= LIMITS.activeGoals) {
-    return { ok: false, reason: `Занято ${active.length} из ${LIMITS.activeGoals}. Сначала закрыть одну` }
+    return {
+      ok: false,
+      reason: `Занято ${active.length} из ${LIMITS.activeGoals} целей роста. Сначала закрыть одну`,
+    }
   }
   if (depth === 2 && active.filter((g) => g.depth === 2).length >= LIMITS.goalsAtDepth2) {
     return { ok: false, reason: `На глубине 2 уже ${LIMITS.goalsAtDepth2}` }

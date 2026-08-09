@@ -136,6 +136,25 @@ describe('лимит активных целей при создании', () =>
       createGoal(goalInput({ status: 'спящая', depth: 1 })),
     ).resolves.not.toBeUndefined()
   })
+
+  it('лимит считается только по целям «улучшение»: «поддержание» в него не входит', async () => {
+    for (let i = 0; i < LIMITS.activeGoals; i++) {
+      await createGoal(goalInput({ status: 'активна', depth: 1, influence: 'улучшение' }))
+    }
+    for (let i = 0; i < 3; i++) {
+      await createGoal(goalInput({ status: 'активна', depth: 1, influence: 'поддержание' }))
+    }
+
+    // шестая цель роста не создаётся — лимит «улучшения» уже занят
+    await expect(
+      createGoal(goalInput({ status: 'активна', depth: 1, influence: 'улучшение' })),
+    ).rejects.toThrow()
+
+    // четвёртая цель поддержания создаётся — на неё лимит не распространяется
+    await expect(
+      createGoal(goalInput({ status: 'активна', depth: 1, influence: 'поддержание' })),
+    ).resolves.not.toBeUndefined()
+  })
 })
 
 describe('закрытие цели вместо удаления', () => {
