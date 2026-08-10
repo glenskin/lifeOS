@@ -7,7 +7,19 @@
  */
 
 import { db, LIMITS } from './schema'
-import type { Day, Goal, Influence, Operation, Procedure, Contact } from './schema'
+import type {
+  Day,
+  EnergyType,
+  Goal,
+  Influence,
+  Operation,
+  Place,
+  Procedure,
+  Contact,
+  WindowCode,
+} from './schema'
+
+const ENERGY_TYPES: EnergyType[] = ['физический', 'умственный', 'социальный', 'сенсорный']
 
 /* ────────────────────────────────────────────────────────────
    Бюджет дня
@@ -21,6 +33,14 @@ const BASE_BUDGET: Record<Day['profile'], number> = {
   дистанция: 5,
 }
 
+export interface EnergyTypeBudget {
+  type: EnergyType
+  budget: number
+  planned: number
+  spent: number
+  free: number
+}
+
 export interface DayBudget {
   budget: number
   spent: number
@@ -30,9 +50,39 @@ export interface DayBudget {
   over: boolean
   /** Максимальная стоимость операции, которая ещё влезет. */
   fits: 0 | 1 | 2 | 3
+  /**
+   * Разбивка по четырём типам расхода — не общий котёл, а четыре
+   * отдельных (см. Энергия.md). Исчерпание одного не восполняется
+   * свободным остатком другого.
+   */
+  byType: EnergyTypeBudget[]
 }
 
-export async function computeDayBudget(onDate: string): Promise<DayBudget> {
+/**
+ * Три типа выводятся из уже заполненных полей — только физический
+ * отмечается явно через Operation.effort, потому что усилие не
+ * оставляет следа ни в виде операции, ни в месте (см. Энергия.md,
+ * раздел «Почему физический нельзя вывести»).
+ */
+export function deriveEnergyType(
+  operation: Pick<Operation, 'kind' | 'effort'>,
+  place: Place | null,
+): EnergyType {
+  if (operation.effort) return 'физический'
+  if (operation.kind === 'контакт' || place?.factors.includes('социальное напряжение')) {
+    return 'социальный'
+  }
+  if (place?.factors.includes('сенсорная перегрузка')) return 'сенсорный'
+  return 'умственный'
+}
+
+/**
+ * excludeOperationId — при перепроверке уже запланированной операции
+ * (например, при росте её стоимости) её собственная старая запись
+ * не должна засчитаться дважды: один раз как «уже стоит», второй —
+ * как кандидат с новым значением.
+ */
+export async function computeDayBudget(onDate: string, excludeOperationId?: string): Promise<DayBudget> {
   const day = await db.days.get(onDate)
   const profile = day?.profile ?? 'будни'
 
@@ -42,8 +92,16 @@ export async function computeDayBudget(onDate: string): Promise<DayBudget> {
   )
   const budget = Math.max(2, BASE_BUDGET[profile] - loadPenalty)
 
-  const ops = await db.operations.where('plannedFor').equals(onDate).toArray()
-  const cost = await withPlaceBonus(ops)
+  const ops = (await db.operations.where('plannedFor').equals(onDate).toArray()).filter(
+    (op) => op.id !== excludeOperationId,
+  )
+  const places = await db.places.toArray()
+  const placeById = new Map(places.map((p) => [p.id, p]))
+  const cost = ops.map((op) => ({
+    op,
+    place: op.placeId ? (placeById.get(op.placeId) ?? null) : null,
+    total: op.energyCost + (op.placeId ? (placeById.get(op.placeId)?.loadBonus ?? 0) : 0),
+  }))
 
   const planned = cost.reduce((s, c) => s + c.total, 0)
   const spent = cost
@@ -53,17 +111,208 @@ export async function computeDayBudget(onDate: string): Promise<DayBudget> {
   const free = budget - planned
   const fits = free >= 3 ? 3 : free >= 2 ? 2 : free >= 1 ? 1 : 0
 
-  return { budget, spent, planned, free, over: planned > budget, fits }
+  const multiplier = LIMITS.dayProfileEnergyMultiplier[profile]
+  const byType = ENERGY_TYPES.map((type) => {
+    const typeBudget = Math.round(LIMITS.energyCarry[type] * multiplier)
+    const inType = cost.filter((c) => deriveEnergyType(c.op, c.place) === type)
+    const typePlanned = inType.reduce((s, c) => s + c.total, 0)
+    const typeSpent = inType
+      .filter((c) => c.op.status === 'выполнена')
+      .reduce((s, c) => s + c.total, 0)
+    return {
+      type,
+      budget: typeBudget,
+      planned: typePlanned,
+      spent: typeSpent,
+      free: typeBudget - typePlanned,
+    }
+  })
+
+  return { budget, spent, planned, free, over: planned > budget, fits, byType }
 }
 
-/** Стоимость операции = собственная + профиль места. */
-async function withPlaceBonus(ops: Operation[]) {
-  const places = await db.places.toArray()
-  const byId = new Map(places.map((p) => [p.id, p]))
-  return ops.map((op) => ({
-    op,
-    total: op.energyCost + (op.placeId ? (byId.get(op.placeId)?.loadBonus ?? 0) : 0),
-  }))
+/* ────────────────────────────────────────────────────────────
+   Вместимость окна — время как второй ресурс планирования,
+   отдельно от энергии (см. Время.md).
+
+   Длительность и энергия — независимые ресурсы: выводить одну
+   из другой значило бы свести их к одному, а разделение и есть
+   смысл патча. Операции без durationMin остаются неизвестными
+   по времени; их количество и грубая оценка (LIMITS.defaultDurationMin
+   на каждую) считаются отдельно от твёрдо известных минут, и влияют
+   только на предупреждение, а не на отказ.
+   ──────────────────────────────────────────────────────────── */
+
+/** Занятые окна будней — тот же список, что заполняет миграция v1 → v2. */
+const BUDNI_BLOCKED_WINDOWS: WindowCode[] = ['дорога_туда', 'работа', 'дорога_обратно']
+
+export interface WindowCapacity {
+  code: WindowCode
+  title: string
+  blocked: boolean
+  /** Всего минут в окне. */
+  totalMin: number
+  /** Сумма durationMin операций, у которых длительность известна. */
+  plannedKnownMin: number
+  /** Оценка по операциям без durationMin: их количество × LIMITS.defaultDurationMin. */
+  plannedUnknownMin: number
+  /** Сколько операций в окне не имеют указанной длительности. */
+  unestimatedCount: number
+}
+
+export async function computeWindowCapacity(
+  onDate: string,
+  excludeOperationId?: string,
+): Promise<WindowCapacity[]> {
+  const windows = await db.windows.orderBy('idx').toArray()
+  const day = await db.days.get(onDate)
+  const blockedWindows = day?.blockedWindows ?? BUDNI_BLOCKED_WINDOWS
+  const ops = (await db.operations.where('plannedFor').equals(onDate).toArray()).filter(
+    (op) => op.id !== excludeOperationId,
+  )
+
+  return windows.map((w) => {
+    const inWindow = ops.filter((op) => op.window === w.code)
+    const known = inWindow.filter((op) => op.durationMin !== null)
+    const unknown = inWindow.filter((op) => op.durationMin === null)
+
+    return {
+      code: w.code,
+      title: w.title,
+      blocked: blockedWindows.includes(w.code),
+      totalMin: minutesBetween(w.startsAt, w.endsAt),
+      plannedKnownMin: known.reduce((sum, op) => sum + (op.durationMin ?? 0), 0),
+      plannedUnknownMin: unknown.length * LIMITS.defaultDurationMin,
+      unestimatedCount: unknown.length,
+    }
+  })
+}
+
+/* ────────────────────────────────────────────────────────────
+   Проверка при планировании. Операция встаёт в день, только
+   если проходит обе проверки — по энергии и по времени.
+   Отказ по времени опирается только на твёрдо известные минуты;
+   риск от неоценённых операций — предупреждение, а не отказ.
+   Отказ называет конкретную причину, а не общее «не влезает».
+   ──────────────────────────────────────────────────────────── */
+
+export interface PlanCheck {
+  ok: boolean
+  reason?: string
+  /** Риск возможен только за счёт неоценённых операций — не блокирует. */
+  warning?: string
+}
+
+/**
+ * Ядро проверки, без обращения к БД за операцией: repo.ts вызывает
+ * её и на createOperation, где сохранённого id ещё нет.
+ *
+ * Если у op есть id, он исключается из базовой нагрузки — иначе
+ * перепроверка уже запланированной операции считала бы её собственный
+ * текущий след в дне дважды (см. computeDayBudget/computeWindowCapacity).
+ */
+export async function checkPlanCapacity(
+  op: Pick<Operation, 'energyCost' | 'durationMin' | 'kind' | 'effort' | 'placeId'> & { id?: string },
+  onDate: string,
+  window: WindowCode,
+): Promise<PlanCheck> {
+  const capacities = await computeWindowCapacity(onDate, op.id)
+  const capacity = capacities.find((c) => c.code === window)
+  if (!capacity) throw new Error(`Неизвестное окно ${window}`)
+
+  if (capacity.blocked) {
+    return { ok: false, reason: `Окно «${capacity.title}» занято` }
+  }
+
+  const knownDuration = op.durationMin ?? 0
+  const unknownDuration = op.durationMin === null ? LIMITS.defaultDurationMin : 0
+
+  const knownTotal = capacity.plannedKnownMin + knownDuration
+  if (knownTotal > capacity.totalMin) {
+    return {
+      ok: false,
+      reason: `Не хватает ${knownTotal - capacity.totalMin} минут в окне «${capacity.title}»`,
+    }
+  }
+
+  const budget = await computeDayBudget(onDate, op.id)
+  const place = op.placeId ? (await db.places.get(op.placeId)) ?? null : null
+  const type = deriveEnergyType(op, place)
+  const typeBudget = budget.byType.find((t) => t.type === type)!
+  if (typeBudget.free < op.energyCost) {
+    const others = budget.byType
+      .filter((t) => t.type !== type)
+      .map((t) => `${t.type} ещё на ${t.free}`)
+      .join(', ')
+    return {
+      ok: false,
+      reason: `${capitalize(type)} исчерпан. ${others}`,
+    }
+  }
+
+  const possibleTotal = knownTotal + capacity.plannedUnknownMin + unknownDuration
+  const unestimated = capacity.unestimatedCount + (op.durationMin === null ? 1 : 0)
+  if (possibleTotal > capacity.totalMin) {
+    return {
+      ok: true,
+      warning: `В окне «${capacity.title}» ${unestimated} операций без оценки длительности — возможно превышение`,
+    }
+  }
+
+  return { ok: true }
+}
+
+export async function canPlanOperation(
+  operationId: string,
+  onDate: string,
+  window: WindowCode,
+): Promise<PlanCheck> {
+  const op = await db.operations.get(operationId)
+  if (!op) throw new Error(`Операция ${operationId} не найдена`)
+  return checkPlanCapacity(op, onDate, window)
+}
+
+/* ────────────────────────────────────────────────────────────
+   Когда проверять планирование при обновлении операции.
+   Проверка нужна, только если операция встаёт в день или дорожает
+   в нём; освобождение места или снижение нагрузки не проверяется —
+   правило «превышение бюджета не блокирует выполнение» иначе
+   ловило бы отметку «выполнена» задним числом.
+   ──────────────────────────────────────────────────────────── */
+
+export function shouldCheckPlanning(
+  existing: Operation,
+  changes: Partial<Omit<Operation, 'id'>>,
+): boolean {
+  const merged: Operation = { ...existing, ...changes }
+  if (merged.plannedFor === null || merged.window === null) return false
+
+  const plannedForChanged = 'plannedFor' in changes && changes.plannedFor !== existing.plannedFor
+  if (plannedForChanged) return true
+
+  const windowChanged = 'window' in changes && changes.window !== existing.window
+  if (windowChanged) return true
+
+  if (increased(existing.durationMin, changes.durationMin)) return true
+  if (increased(existing.energyCost, changes.energyCost)) return true
+
+  return false
+}
+
+function increased(oldVal: number | null, newVal: number | null | undefined): boolean {
+  if (newVal === undefined || newVal === null) return false
+  if (oldVal === null) return true
+  return newVal > oldVal
+}
+
+function capitalize(s: string): string {
+  return s[0].toUpperCase() + s.slice(1)
+}
+
+function minutesBetween(start: string, end: string): number {
+  const [sh, sm] = start.split(':').map(Number)
+  const [eh, em] = end.split(':').map(Number)
+  return eh * 60 + em - (sh * 60 + sm)
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -187,10 +436,7 @@ export async function computeGoalHealth(goal: Goal, today: string): Promise<Heal
    и при общем лимите вытеснили бы цели роста (см. Главная_цель.md).
    ──────────────────────────────────────────────────────────── */
 
-export async function canAddGoal(
-  depth: number,
-  influence: Influence,
-): Promise<{ ok: boolean; reason?: string }> {
+export async function canAddGoal(influence: Influence): Promise<{ ok: boolean; reason?: string }> {
   if (influence !== 'улучшение') return { ok: true }
 
   const active = await db.goals
@@ -203,9 +449,6 @@ export async function canAddGoal(
       ok: false,
       reason: `Занято ${active.length} из ${LIMITS.activeGoals} целей роста. Сначала закрыть одну`,
     }
-  }
-  if (depth === 2 && active.filter((g) => g.depth === 2).length >= LIMITS.goalsAtDepth2) {
-    return { ok: false, reason: `На глубине 2 уже ${LIMITS.goalsAtDepth2}` }
   }
   return { ok: true }
 }

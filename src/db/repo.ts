@@ -1,14 +1,18 @@
 /**
  * CRUD по целям, чек-поинтам и операциям.
  *
- * Запись операции — единственное место, где нужна проверка:
- * assertSingleOwner гоняется на каждый create/update, потому что
- * Dexie схему не валидирует (см. schema.ts).
+ * Запись операции проходит независимые проверки на каждом
+ * create/update, потому что Dexie схему не валидирует (см. schema.ts):
+ * assertSingleOwner, assertProcStepDuration и assertPrecisionDuration —
+ * структурные инварианты; shouldCheckPlanning решает, нужна ли ещё
+ * проверка вместимости дня
+ * (энергия + время) — только когда операция встаёт в день или
+ * дорожает в нём, не когда освобождает место или снижает нагрузку.
  */
 
-import { db, assertSingleOwner } from './schema'
+import { db, assertSingleOwner, assertProcStepDuration, assertPrecisionDuration } from './schema'
 import type { Goal, Checkpoint, Operation } from './schema'
-import { canAddGoal } from './computed'
+import { canAddGoal, checkPlanCapacity, shouldCheckPlanning } from './computed'
 
 /* ────────────────────────────────────────────────────────────
    Цели
@@ -20,7 +24,7 @@ export type NewGoal = Omit<Goal, 'id'> & { id?: string }
 export async function createGoal(input: NewGoal): Promise<string> {
   const goal: Goal = { ...input, id: input.id ?? crypto.randomUUID() }
   if (goal.status === 'активна') {
-    const check = await canAddGoal(goal.depth, goal.influence)
+    const check = await canAddGoal(goal.influence)
     if (!check.ok) throw new Error(check.reason)
   }
   await db.goals.add(goal)
@@ -122,6 +126,12 @@ export type NewOperation = Omit<Operation, 'id'> & { id?: string }
 export async function createOperation(input: NewOperation): Promise<string> {
   const op: Operation = { ...input, id: input.id ?? crypto.randomUUID() }
   assertSingleOwner(op)
+  assertProcStepDuration(op)
+  assertPrecisionDuration(op)
+  if (op.plannedFor !== null && op.window !== null) {
+    const check = await checkPlanCapacity(op, op.plannedFor, op.window)
+    if (!check.ok) throw new Error(check.reason)
+  }
   await db.operations.add(op)
   return op.id
 }
@@ -150,6 +160,12 @@ export async function updateOperation(
   if (!existing) throw new Error(`Операция ${id} не найдена`)
   const merged: Operation = { ...existing, ...changes }
   assertSingleOwner(merged)
+  assertProcStepDuration(merged)
+  assertPrecisionDuration(merged)
+  if (shouldCheckPlanning(existing, changes) && merged.plannedFor !== null && merged.window !== null) {
+    const check = await checkPlanCapacity(merged, merged.plannedFor, merged.window)
+    if (!check.ok) throw new Error(check.reason)
+  }
   await db.operations.update(id, changes)
 }
 

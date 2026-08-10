@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { listOperationsByPlannedDate, updateOperation } from '../db/repo'
-import { computeDayBudget } from '../db/computed'
+import { computeDayBudget, computeWindowCapacity } from '../db/computed'
 import type { Operation } from '../db/schema'
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -9,6 +9,7 @@ export function TodayPage() {
   const date = today()
   const ops = useLiveQuery(() => listOperationsByPlannedDate(date), [date])
   const budget = useLiveQuery(() => computeDayBudget(date), [date])
+  const windows = useLiveQuery(() => computeWindowCapacity(date), [date])
 
   async function toggle(op: Operation) {
     const done = op.status === 'выполнена'
@@ -61,6 +62,8 @@ export function TodayPage() {
               <span className="r-end">
                 <span className="chip">{op.kind}</span>
                 <span>{op.energyCost}</span>
+                {op.window && <span className="chip">{op.window}</span>}
+                <span>{op.durationMin !== null ? `${op.durationMin} мин` : '? мин'}</span>
               </span>
             </div>
           ))
@@ -87,6 +90,37 @@ export function TodayPage() {
             </div>
           </>
         )}
+      </div>
+
+      <div className="card">
+        <div className="card-h">
+          <h3>Окна дня</h3>
+        </div>
+        {windows?.map((w) => {
+          const overKnown = w.plannedKnownMin > w.totalMin
+          const overPossible = !overKnown && w.plannedKnownMin + w.plannedUnknownMin > w.totalMin
+          return (
+            <div className="row" key={w.code}>
+              {w.title}
+              <span className="r-end">
+                {w.blocked ? (
+                  <span className="chip bad">занято</span>
+                ) : (
+                  <>
+                    <span className="mono">
+                      {w.plannedKnownMin} / {w.totalMin} мин
+                    </span>
+                    {w.unestimatedCount > 0 && (
+                      <span className="chip warn">+{w.unestimatedCount} без оценки</span>
+                    )}
+                    {overKnown && <span className="chip bad">превышено</span>}
+                    {overPossible && <span className="chip warn">возможно превышение</span>}
+                  </>
+                )}
+              </span>
+            </div>
+          )
+        })}
       </div>
     </main>
   )

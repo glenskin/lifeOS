@@ -19,9 +19,6 @@ export type GoalPhase = 'разведка' | 'проектирование' | '�
 /** Определяет, ждать ли сдвига директивы при закрытии цели. */
 export type Influence = 'улучшение' | 'поддержание' | 'предотвращение'
 
-/** 0 — готовое решение, 1 — операции (по умолчанию), 2 — прецизионность. */
-export type Depth = 0 | 1 | 2
-
 /** Механика выполнения, не содержание. Содержание задаёт директива. */
 export type OperationKind = 'работа' | 'контакт' | 'ожидание'
 
@@ -60,6 +57,16 @@ export type Periodicity =
   | 'раз_в_период'
   | 'по_событию'
 
+/**
+ * Умственный и социальный выводятся из вида операции, сенсорный — из
+ * места. Физический вывести не из чего: все прочие поля описывают
+ * обстоятельства (с кем, где), а усилие — про тело и следа в
+ * обстоятельствах не оставляет («нарубить дрова» и «разобрать документы»
+ * неотличимы по виду и месту). Поэтому физический — единственный тип,
+ * отмечаемый явно, через Operation.effort (см. Энергия.md).
+ */
+export type EnergyType = 'физический' | 'умственный' | 'социальный' | 'сенсорный'
+
 /* ────────────────────────────────────────────────────────────
    Ω — справочники
    ──────────────────────────────────────────────────────────── */
@@ -83,6 +90,30 @@ export interface Place {
   factors: string[]
 }
 
+/**
+ * Окна, а не календарь: точное время ломается при первом сдвиге,
+ * окно требует только порядка внутри себя (см. Время.md).
+ */
+export type WindowCode =
+  | 'утро'
+  | 'дорога_туда'
+  | 'работа'
+  | 'обед'
+  | 'дорога_обратно'
+  | 'вечер'
+  | 'поздний_вечер'
+
+export interface DayWindow {
+  code: WindowCode
+  title: string
+  /** Ориентир, не расписание. 'HH:MM'. */
+  startsAt: string
+  endsAt: string
+  idx: number
+  /** Занято по умолчанию: работа, дорога. Профиль дня может переопределить. */
+  blockedByDefault: boolean
+}
+
 /* ────────────────────────────────────────────────────────────
    α — цели
    ──────────────────────────────────────────────────────────── */
@@ -95,7 +126,6 @@ export interface Goal {
   essence: string
   status: GoalStatus
   phase: GoalPhase
-  depth: Depth
   influence: Influence
   /** Период, а не дата: «зима 2026». Дедлайнов нет намеренно. */
   horizon: string | null
@@ -137,6 +167,14 @@ export interface Operation {
   kind: OperationKind
   status: OperationStatus
   energyCost: EnergyCost
+  /** Выполняется по инструкциям, с журналом и пошаговым контролем (см. Прецизионность.md). */
+  precision: boolean
+  /**
+   * Физическое усилие — единственный признак энергии, который вводится,
+   * а не выводится (см. EnergyType). По умолчанию снят: большинство
+   * операций не физические.
+   */
+  effort: boolean
   /** Минимальный вариант на дни с низким ресурсом. */
   microVersion: string | null
   /** Последовательность вместо слияния: порядок задан явно. */
@@ -145,6 +183,12 @@ export interface Operation {
   tags: string[]
   plannedFor: string | null
   doneAt: string | null
+  /** В какое окно планируется. null — окно не выбрано. */
+  window: WindowCode | null
+  /** Оценка длительности в минутах. Заглушка, калибруется фактом. */
+  durationMin: number | null
+  /** Факт. Заполняется при выполнении, копится для калибровки оценок. */
+  durationActualMin: number | null
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -160,7 +204,7 @@ export interface Cycle {
   periodicity: Periodicity
   /** Для n_раз_в_неделю и дни_недели. */
   periodicityValue: string | null
-  window: string | null
+  window: WindowCode | null
   dependsOnCycleId: string | null
   /** false — выполняется автономно, без системы. Бывшее «готовое решение». */
   tracked: boolean
@@ -173,6 +217,8 @@ export interface CycleOp {
   code: string
   title: string
   energyCost: EnergyCost
+  /** Задаётся раз на шаблоне — при создании экземпляра дня копируется в Operation.effort без ручного ввода. */
+  effort: boolean
   microVersion: string | null
   idx: number
 }
@@ -311,6 +357,8 @@ export interface Day {
   budget: number
   loadFactors: { name: string; category: string; value: number }[]
   focusOperationId: string | null
+  /** Занятые окна конкретного дня. Переопределяет blockedByDefault. */
+  blockedWindows: WindowCode[]
 }
 
 export interface SusEvent {
@@ -333,18 +381,46 @@ export interface SusEvent {
 
 export const LIMITS = {
   activeGoals: 5,
-  goalsAtDepth2: 1,
   countermeasureStreak: 5,
   cycleReplacementsBeforeNorm: 3,
   errorThresholdSameContext: 3,
   errorThresholdCrossContext: 2,
-  depthDowngradeAfter: 3,
   difficultyLow: 3,
   difficultyTargetMin: 6,
   difficultyTargetMax: 7,
   staleContactDays: 21,
   procedureStaleMonths: 12,
   noProgressDays: 14,
+  /**
+   * Оценка длительности операции без указанного durationMin. Заглушка
+   * для оценки неопределённости (см. patch-time.md) — не привязана
+   * к energyCost: время и энергия остаются разными ресурсами.
+   */
+  defaultDurationMin: 30,
+  /**
+   * Профиль переносимости — личная характеристика, задаётся раз
+   * (см. Энергия.md#ПЕРЕНОСИМОСТЬ И ЛИМИТЫ ПО ТИПАМ). Стартовые
+   * значения — самооценка автора, догадка как и остальные пороги.
+   */
+  energyCarry: {
+    физический: 8,
+    умственный: 5,
+    социальный: 4,
+    сенсорный: 5,
+  } as Record<EnergyType, number>,
+  /**
+   * Множитель профиля дня поверх переносимости. Из Энергия.md — там
+   * заданы только будни/выходные/отпуск/болезнь; множитель для
+   * «дистанция» не описан методологией и подобран по аналогии с
+   * «болезнь» (тоже низкоресурсный день) — до проверки практикой.
+   */
+  dayProfileEnergyMultiplier: {
+    будни: 0.6,
+    выходные: 1.0,
+    отпуск: 1.1,
+    болезнь: 0.3,
+    дистанция: 0.35,
+  } as Record<DayProfile, number>,
 } as const
 
 /* ────────────────────────────────────────────────────────────
@@ -354,6 +430,7 @@ export const LIMITS = {
 export class SusDb extends Dexie {
   directives!: EntityTable<Directive, 'id'>
   places!: EntityTable<Place, 'id'>
+  windows!: EntityTable<DayWindow, 'code'>
   goals!: EntityTable<Goal, 'id'>
   checkpoints!: EntityTable<Checkpoint, 'id'>
   operations!: EntityTable<Operation, 'id'>
@@ -399,6 +476,53 @@ export class SusDb extends Dexie {
       days: 'onDate, profile',
       events: 'id, goalId, capturedAt, processedAt, source',
     })
+
+    // Аддитивно: время как второй ресурс планирования (см. patch-time.md).
+    // Остальные таблицы не перечисляются — Dexie сохраняет их из version(1).
+    this.version(2)
+      .stores({
+        windows: 'code, idx',
+        operations:
+          'id, checkpointId, cycleDayId, procStepId, contactId, status, plannedFor, window, *tags',
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table('operations')
+          .toCollection()
+          .modify((op: Operation) => {
+            op.window = null
+            op.durationMin = null
+            op.durationActualMin = null
+          })
+        await tx
+          .table('days')
+          .toCollection()
+          .modify((d: Day) => {
+            d.blockedWindows =
+              d.profile === 'будни' ? ['дорога_туда', 'работа', 'дорога_обратно'] : []
+          })
+      })
+
+    // Аддитивно: прецизионность переезжает с цели на операцию, у операции
+    // появляется явный признак физического усилия (см. Прецизионность.md,
+    // Энергия.md). Индексы не меняются — только форма записей.
+    this.version(3)
+      .stores({})
+      .upgrade(async (tx) => {
+        await tx
+          .table('goals')
+          .toCollection()
+          .modify((g: Goal & { depth?: unknown }) => {
+            delete g.depth
+          })
+        await tx
+          .table('operations')
+          .toCollection()
+          .modify((op: Operation) => {
+            op.precision = false
+            op.effort = false
+          })
+      })
   }
 }
 
@@ -414,5 +538,27 @@ export function assertSingleOwner(op: Operation): void {
     throw new Error(
       `Операция ${op.id}: владельцев ${owners.length}, должен быть ровно один`,
     )
+  }
+}
+
+/**
+ * Операция от шага внешней процедуры обязана иметь оценку длительности.
+ * Это часто очередь или приём на два-три часа — дефолт в 30 минут
+ * систематически занижает именно такие операции (см. patch-time.md).
+ */
+export function assertProcStepDuration(op: Operation): void {
+  if (op.procStepId !== null && op.durationMin === null) {
+    throw new Error(`Операция ${op.id}: у шага процедуры должна быть указана длительность`)
+  }
+}
+
+/**
+ * Прецизионная операция — самая долгая, и молчаливый дефолт здесь
+ * врёт опаснее всего (см. Прецизионность.md). То же правило, что для
+ * операций от шага процедуры.
+ */
+export function assertPrecisionDuration(op: Operation): void {
+  if (op.precision && op.durationMin === null) {
+    throw new Error(`Операция ${op.id}: прецизионная операция должна иметь указанную длительность`)
   }
 }

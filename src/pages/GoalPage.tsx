@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/schema'
-import type { Influence, Depth, OperationKind, EnergyCost } from '../db/schema'
+import type { Influence, OperationKind, EnergyCost, WindowCode } from '../db/schema'
 import {
   createGoal,
   getGoal,
@@ -13,9 +13,9 @@ import {
   createOperation,
   listOperationsByCheckpoint,
 } from '../db/repo'
+import { checkPlanCapacity } from '../db/computed'
 
 const INFLUENCES: Influence[] = ['улучшение', 'поддержание', 'предотвращение']
-const DEPTHS: Depth[] = [0, 1, 2]
 const KINDS: OperationKind[] = ['работа', 'контакт', 'ожидание']
 const COSTS: EnergyCost[] = [1, 2, 3]
 
@@ -34,7 +34,6 @@ function GoalListAndCreate() {
   const [title, setTitle] = useState('')
   const [directiveId, setDirectiveId] = useState<number | ''>('')
   const [influence, setInfluence] = useState<Influence>('улучшение')
-  const [depth, setDepth] = useState<Depth>(1)
   const [error, setError] = useState<string | null>(null)
 
   async function submit(e: FormEvent) {
@@ -48,7 +47,6 @@ function GoalListAndCreate() {
         essence: '',
         status: 'планируется',
         phase: 'разведка',
-        depth,
         influence,
         horizon: null,
         startDeadline: null,
@@ -141,18 +139,6 @@ function GoalListAndCreate() {
               </select>
             </div>
           </div>
-          <div className="field">
-            <label className="f-l" htmlFor="g-depth">
-              Глубина
-            </label>
-            <select id="g-depth" value={depth} onChange={(e) => setDepth(Number(e.target.value) as Depth)}>
-              {DEPTHS.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
           {error && (
             <div className="hint" style={{ borderLeftColor: 'var(--bad)' }}>
               {error}
@@ -192,7 +178,6 @@ function GoalDetail({ id }: { id: string }) {
           <div className="sub">{directive?.name ?? '…'}</div>
           <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
             <span className="chip on">{goal.influence}</span>
-            <span className="chip">глубина {goal.depth}</span>
           </div>
         </div>
       </div>
@@ -275,33 +260,70 @@ function CheckpointsCard({ goalId }: { goalId: string }) {
 
 function OperationsBlock({ checkpointId }: { checkpointId: string }) {
   const ops = useLiveQuery(() => listOperationsByCheckpoint(checkpointId), [checkpointId])
+  const windows = useLiveQuery(() => db.windows.orderBy('idx').toArray(), [])
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState<OperationKind>('работа')
   const [cost, setCost] = useState<EnergyCost>(1)
   const [plannedFor, setPlannedFor] = useState('')
+  const [windowCode, setWindowCode] = useState<WindowCode | ''>('')
+  const [durationMin, setDurationMin] = useState('')
+  const [precision, setPrecision] = useState(false)
+  const [effort, setEffort] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [warning, setWarning] = useState<string | null>(null)
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (!title.trim()) return
-    await createOperation({
-      checkpointId,
-      cycleDayId: null,
-      procStepId: null,
-      placeId: null,
-      contactId: null,
-      code: title.trim().slice(0, 2).toUpperCase(),
-      title: title.trim(),
-      kind,
-      status: 'не_начата',
-      energyCost: cost,
-      microVersion: null,
-      afterId: null,
-      tags: [],
-      plannedFor: plannedFor || null,
-      doneAt: null,
-    })
-    setTitle('')
-    setPlannedFor('')
+    setError(null)
+    setWarning(null)
+
+    const plannedVal = plannedFor || null
+    const windowVal = windowCode || null
+    const durationVal = durationMin ? Number(durationMin) : null
+
+    try {
+      let warn: string | undefined
+      if (plannedVal && windowVal) {
+        const check = await checkPlanCapacity(
+          { energyCost: cost, durationMin: durationVal, kind, effort, placeId: null },
+          plannedVal,
+          windowVal,
+        )
+        warn = check.warning
+      }
+      await createOperation({
+        checkpointId,
+        cycleDayId: null,
+        procStepId: null,
+        placeId: null,
+        contactId: null,
+        code: title.trim().slice(0, 2).toUpperCase(),
+        title: title.trim(),
+        kind,
+        status: 'не_начата',
+        energyCost: cost,
+        precision,
+        effort,
+        microVersion: null,
+        afterId: null,
+        tags: [],
+        plannedFor: plannedVal,
+        doneAt: null,
+        window: windowVal,
+        durationMin: durationVal,
+        durationActualMin: null,
+      })
+      setTitle('')
+      setPlannedFor('')
+      setWindowCode('')
+      setDurationMin('')
+      setPrecision(false)
+      setEffort(false)
+      setWarning(warn ?? null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
   }
 
   return (
@@ -313,6 +335,10 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
             <span className="r-end">
               <span className="chip">{op.kind}</span>
               <span>{op.energyCost}</span>
+              {op.precision && <span className="chip">прецизионная</span>}
+              {op.effort && <span className="chip">усилие</span>}
+              {op.window && <span className="chip">{op.window}</span>}
+              {op.durationMin !== null && <span>{op.durationMin} мин</span>}
               {op.plannedFor && <span className="chip on">{op.plannedFor}</span>}
             </span>
           </div>
@@ -355,10 +381,48 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
           onChange={(e) => setPlannedFor(e.target.value)}
           style={{ width: 140 }}
         />
+        <select
+          value={windowCode}
+          onChange={(e) => setWindowCode(e.target.value as WindowCode | '')}
+          style={{ width: 130 }}
+        >
+          <option value="">без окна</option>
+          {windows?.map((w) => (
+            <option key={w.code} value={w.code}>
+              {w.title}
+            </option>
+          ))}
+        </select>
+        <input
+          type="number"
+          min={1}
+          placeholder="мин"
+          value={durationMin}
+          onChange={(e) => setDurationMin(e.target.value)}
+          style={{ width: 70 }}
+        />
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <input type="checkbox" checked={precision} onChange={(e) => setPrecision(e.target.checked)} />
+          прецизионная
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <input type="checkbox" checked={effort} onChange={(e) => setEffort(e.target.checked)} />
+          усилие
+        </label>
         <button className="btn" type="submit">
           +
         </button>
       </form>
+      {error && (
+        <div className="hint" style={{ borderLeftColor: 'var(--bad)' }}>
+          {error}
+        </div>
+      )}
+      {warning && (
+        <div className="hint" style={{ borderLeftColor: 'var(--warn)' }}>
+          {warning}
+        </div>
+      )}
     </div>
   )
 }

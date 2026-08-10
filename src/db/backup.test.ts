@@ -25,7 +25,6 @@ async function populate(): Promise<void> {
     essence: 'Свободно говорить',
     status: 'активна',
     phase: 'исполнение',
-    depth: 1,
     influence: 'улучшение',
     horizon: 'зима 2026',
     startDeadline: null,
@@ -54,11 +53,16 @@ async function populate(): Promise<void> {
     kind: 'работа',
     status: 'сегодня',
     energyCost: 2,
+    precision: false,
+    effort: false,
     microVersion: null,
     afterId: null,
     tags: ['одна-поездка'],
     plannedFor: '2026-03-10',
     doneAt: null,
+    window: null,
+    durationMin: null,
+    durationActualMin: null,
   })
 
   const day: Day = {
@@ -69,6 +73,7 @@ async function populate(): Promise<void> {
     budget: 11,
     loadFactors: [{ name: 'очередь', category: 'неопределённость', value: 4 }],
     focusOperationId: null,
+    blockedWindows: ['дорога_туда', 'работа', 'дорога_обратно'],
   }
   await db.days.put(day)
 
@@ -173,7 +178,6 @@ describe('backup', () => {
       essence: '',
       status: 'планируется',
       phase: 'разведка',
-      depth: 1,
       influence: 'улучшение',
       horizon: null,
       startDeadline: null,

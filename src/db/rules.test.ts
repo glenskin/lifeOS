@@ -27,7 +27,6 @@ function goalInput(overrides: Partial<Goal> = {}): Omit<Goal, 'id'> {
     essence: '',
     status: 'планируется',
     phase: 'разведка',
-    depth: 1,
     influence: 'улучшение',
     horizon: null,
     startDeadline: null,
@@ -124,6 +123,7 @@ describe('бюджет дня', () => {
       budget: 0,
       loadFactors: [],
       focusOperationId: null,
+      blockedWindows: [],
     }
     await db.days.put(day)
 
@@ -141,11 +141,16 @@ describe('бюджет дня', () => {
       kind: 'работа',
       status: 'сегодня',
       energyCost: 3,
+      precision: false,
+      effort: false,
       microVersion: null,
       afterId: null,
       tags: [],
       plannedFor: onDate,
       doneAt: null,
+      window: null,
+      durationMin: null,
+      durationActualMin: null,
     })
     await createOperation({
       checkpointId: cpId,
@@ -158,11 +163,16 @@ describe('бюджет дня', () => {
       kind: 'работа',
       status: 'сегодня',
       energyCost: 2,
+      precision: false,
+      effort: false,
       microVersion: null,
       afterId: null,
       tags: [],
       plannedFor: onDate,
       doneAt: null,
+      window: null,
+      durationMin: null,
+      durationActualMin: null,
     })
 
     // budget для «болезнь» = 4, план = 3 + 2 = 5 — план уже превышает бюджет.
@@ -210,11 +220,16 @@ describe('операция принадлежит ровно одному вла
         kind: 'работа',
         status: 'не_начата',
         energyCost: 1,
+        precision: false,
+        effort: false,
         microVersion: null,
         afterId: null,
         tags: [],
         plannedFor: null,
         doneAt: null,
+        window: null,
+        durationMin: null,
+        durationActualMin: null,
       }),
     ).rejects.toThrow()
   })
@@ -234,11 +249,16 @@ describe('операция принадлежит ровно одному вла
         kind: 'работа',
         status: 'не_начата',
         energyCost: 1,
+        precision: false,
+        effort: false,
         microVersion: null,
         afterId: null,
         tags: [],
         plannedFor: null,
         doneAt: null,
+        window: null,
+        durationMin: null,
+        durationActualMin: null,
       }),
     ).rejects.toThrow()
   })
@@ -257,11 +277,16 @@ describe('операция принадлежит ровно одному вла
       kind: 'работа',
       status: 'не_начата',
       energyCost: 1,
+      precision: false,
+      effort: false,
       microVersion: null,
       afterId: null,
       tags: [],
       plannedFor: null,
       doneAt: null,
+      window: null,
+      durationMin: null,
+      durationActualMin: null,
     })
 
     await expect(updateOperation(opId, { procStepId: 'шаг-1' })).rejects.toThrow()

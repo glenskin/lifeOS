@@ -32,7 +32,6 @@ function goalInput(overrides: Partial<Goal> = {}): Omit<Goal, 'id'> {
     essence: '',
     status: 'планируется',
     phase: 'разведка',
-    depth: 1,
     influence: 'улучшение',
     horizon: null,
     startDeadline: null,
@@ -69,11 +68,16 @@ function operationInput(owner: { checkpointId?: string; cycleDayId?: string; pro
     kind: 'работа' as const,
     status: 'не_начата' as const,
     energyCost: 1 as const,
+    precision: false,
+    effort: false,
     microVersion: null,
     afterId: null,
     tags: [],
     plannedFor: null,
     doneAt: null,
+    window: null,
+    durationMin: null,
+    durationActualMin: null,
   }
 }
 
@@ -118,41 +122,36 @@ describe('репозиторий целей', () => {
 describe('лимит активных целей при создании', () => {
   it(`${LIMITS.activeGoals + 1}-я активная цель не создаётся`, async () => {
     for (let i = 0; i < LIMITS.activeGoals; i++) {
-      await createGoal(goalInput({ status: 'активна', depth: 1 }))
+      await createGoal(goalInput({ status: 'активна' }))
     }
-    await expect(createGoal(goalInput({ status: 'активна', depth: 1 }))).rejects.toThrow()
-  })
-
-  it('вторая активная цель на глубине 2 не создаётся', async () => {
-    await createGoal(goalInput({ status: 'активна', depth: 2 }))
-    await expect(createGoal(goalInput({ status: 'активна', depth: 2 }))).rejects.toThrow()
+    await expect(createGoal(goalInput({ status: 'активна' }))).rejects.toThrow()
   })
 
   it('цель в статусе спящая в лимите активных не считается', async () => {
     for (let i = 0; i < LIMITS.activeGoals; i++) {
-      await createGoal(goalInput({ status: 'активна', depth: 1 }))
+      await createGoal(goalInput({ status: 'активна' }))
     }
     await expect(
-      createGoal(goalInput({ status: 'спящая', depth: 1 })),
+      createGoal(goalInput({ status: 'спящая' })),
     ).resolves.not.toBeUndefined()
   })
 
   it('лимит считается только по целям «улучшение»: «поддержание» в него не входит', async () => {
     for (let i = 0; i < LIMITS.activeGoals; i++) {
-      await createGoal(goalInput({ status: 'активна', depth: 1, influence: 'улучшение' }))
+      await createGoal(goalInput({ status: 'активна', influence: 'улучшение' }))
     }
     for (let i = 0; i < 3; i++) {
-      await createGoal(goalInput({ status: 'активна', depth: 1, influence: 'поддержание' }))
+      await createGoal(goalInput({ status: 'активна', influence: 'поддержание' }))
     }
 
     // шестая цель роста не создаётся — лимит «улучшения» уже занят
     await expect(
-      createGoal(goalInput({ status: 'активна', depth: 1, influence: 'улучшение' })),
+      createGoal(goalInput({ status: 'активна', influence: 'улучшение' })),
     ).rejects.toThrow()
 
     // четвёртая цель поддержания создаётся — на неё лимит не распространяется
     await expect(
-      createGoal(goalInput({ status: 'активна', depth: 1, influence: 'поддержание' })),
+      createGoal(goalInput({ status: 'активна', influence: 'поддержание' })),
     ).resolves.not.toBeUndefined()
   })
 })
@@ -164,7 +163,7 @@ describe('закрытие цели вместо удаления', () => {
   })
 
   it('удаление активной цели бросает ошибку', async () => {
-    const id = await createGoal(goalInput({ status: 'активна', depth: 1 }))
+    const id = await createGoal(goalInput({ status: 'активна' }))
     await expect(deleteGoal(id)).rejects.toThrow()
   })
 
@@ -175,7 +174,7 @@ describe('закрытие цели вместо удаления', () => {
   })
 
   it('удаление спящей цели бросает ошибку', async () => {
-    const id = await createGoal(goalInput({ status: 'спящая', depth: 1 }))
+    const id = await createGoal(goalInput({ status: 'спящая' }))
     await expect(deleteGoal(id)).rejects.toThrow()
   })
 

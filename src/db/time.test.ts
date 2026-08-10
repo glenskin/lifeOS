@@ -1,0 +1,462 @@
+/**
+ * Время как второй ресурс планирования (docs/vault/patch-time.md,
+ * обоснование — docs/vault/Время.md). Длительность и энергия не
+ * выводятся друг из друга: операция без durationMin считается
+ * неизвестной по времени, а не «занимает 30 минут» — этот дефолт
+ * (LIMITS.defaultDurationMin) участвует только в оценке риска
+ * (warning), не в отказе.
+ */
+
+import { beforeEach, describe, expect, it } from 'vitest'
+import { db, LIMITS } from './schema'
+import type { Goal, Checkpoint, Operation, Day } from './schema'
+import { WINDOWS } from './seed'
+import { createGoal, createCheckpoint, createOperation, updateOperation, getOperation } from './repo'
+import { computeWindowCapacity, computeDayBudget, canPlanOperation, shouldCheckPlanning } from './computed'
+
+beforeEach(async () => {
+  await Promise.all([
+    db.goals.clear(),
+    db.checkpoints.clear(),
+    db.operations.clear(),
+    db.days.clear(),
+    db.windows.clear(),
+  ])
+  await db.windows.bulkPut(WINDOWS)
+})
+
+function goalInput(overrides: Partial<Goal> = {}): Omit<Goal, 'id'> {
+  return {
+    directiveId: 1,
+    title: 'Тестовая цель',
+    essence: '',
+    status: 'планируется',
+    phase: 'разведка',
+    influence: 'улучшение',
+    horizon: null,
+    startDeadline: null,
+    reconStopRule: null,
+    killCriteria: null,
+    createdAt: '2026-01-01',
+    closedAt: null,
+    closeReason: null,
+    ...overrides,
+  }
+}
+
+function checkpointInput(goalId: string, overrides: Partial<Checkpoint> = {}): Omit<Checkpoint, 'id'> {
+  return {
+    goalId,
+    idx: 0,
+    title: 'Тестовый чек-поинт',
+    plannedAt: null,
+    actualAt: null,
+    replicantOf: null,
+    ...overrides,
+  }
+}
+
+function operationInput(
+  checkpointId: string | null,
+  overrides: Partial<Omit<Operation, 'id'>> = {},
+): Omit<Operation, 'id'> {
+  return {
+    checkpointId,
+    cycleDayId: null,
+    procStepId: null,
+    placeId: null,
+    contactId: null,
+    code: 'op-1',
+    title: 'Тестовая операция',
+    kind: 'работа',
+    status: 'не_начата',
+    energyCost: 1,
+    precision: false,
+    effort: false,
+    microVersion: null,
+    afterId: null,
+    tags: [],
+    plannedFor: null,
+    doneAt: null,
+    window: null,
+    durationMin: null,
+    durationActualMin: null,
+    ...overrides,
+  }
+}
+
+async function newCheckpointId(): Promise<string> {
+  const goalId = await createGoal(goalInput())
+  return createCheckpoint(checkpointInput(goalId))
+}
+
+describe('вместимость окна', () => {
+  it('известные и неизвестные операции считаются раздельно', async () => {
+    const cpId = await newCheckpointId()
+    const onDate = '2026-03-09'
+
+    // Профиль «отпуск» — пять операций default-типа (умственный)
+    // стоимостью 1 не должны упереться в энергобюджет: тест проверяет
+    // раздельный счёт по времени, а не отказ по энергии.
+    await db.days.put({
+      onDate,
+      profile: 'отпуск',
+      energyPhysical: null,
+      energyMental: null,
+      budget: 18,
+      loadFactors: [],
+      focusOperationId: null,
+      blockedWindows: [],
+    })
+
+    await createOperation(
+      operationInput(cpId, { code: 'k1', plannedFor: onDate, window: 'вечер', durationMin: 40 }),
+    )
+    await createOperation(
+      operationInput(cpId, { code: 'k2', plannedFor: onDate, window: 'вечер', durationMin: 20 }),
+    )
+    for (const code of ['u1', 'u2', 'u3']) {
+      await createOperation(
+        operationInput(cpId, { code, plannedFor: onDate, window: 'вечер', durationMin: null }),
+      )
+    }
+
+    const capacities = await computeWindowCapacity(onDate)
+    const evening = capacities.find((c) => c.code === 'вечер')
+    expect(evening?.plannedKnownMin).toBe(60)
+    expect(evening?.unestimatedCount).toBe(3)
+    expect(evening?.plannedUnknownMin).toBe(3 * LIMITS.defaultDurationMin)
+  })
+
+  it('рабочее окно занято по умолчанию в профиле «будни»', async () => {
+    // Дня нет — вместимость выводится из профиля «будни».
+    const capacities = await computeWindowCapacity('2026-03-11')
+    const work = capacities.find((c) => c.code === 'работа')
+    expect(work?.blocked).toBe(true)
+  })
+
+  it('профиль «отпуск» освобождает рабочее окно', async () => {
+    const day: Day = {
+      onDate: '2026-03-12',
+      profile: 'отпуск',
+      energyPhysical: null,
+      energyMental: null,
+      budget: 18,
+      loadFactors: [],
+      focusOperationId: null,
+      blockedWindows: [],
+    }
+    await db.days.put(day)
+
+    const capacities = await computeWindowCapacity('2026-03-12')
+    const work = capacities.find((c) => c.code === 'работа')
+    expect(work?.blocked).toBe(false)
+  })
+})
+
+describe('canPlanOperation — обе проверки: энергия и время', () => {
+  it('операция не планируется в заблокированное окно', async () => {
+    const cpId = await newCheckpointId()
+    const opId = await createOperation(operationInput(cpId, { energyCost: 1, durationMin: 10 }))
+
+    const result = await canPlanOperation(opId, '2026-03-13', 'работа')
+    expect(result.ok).toBe(false)
+    expect(result.reason).toMatch(/занято/)
+  })
+
+  it('планирование при превышении известного отклоняется', async () => {
+    const cpId = await newCheckpointId()
+    const onDate = '2026-03-14'
+
+    // Окно «обед» — 60 минут, 50 уже точно заняты другой операцией.
+    await createOperation(
+      operationInput(cpId, { code: 'op-busy', plannedFor: onDate, window: 'обед', durationMin: 50 }),
+    )
+    const opId = await createOperation(
+      operationInput(cpId, { code: 'op-new', energyCost: 1, durationMin: 20 }),
+    )
+
+    const result = await canPlanOperation(opId, onDate, 'обед')
+    expect(result.ok).toBe(false)
+    expect(result.reason).toMatch(/минут/)
+  })
+
+  it('планирование при возможном превышении за счёт неоценённых даёт предупреждение и проходит', async () => {
+    const cpId = await newCheckpointId()
+    const onDate = '2026-03-17'
+
+    // Профиль «отпуск» — умственный бюджет типа шире (round(5×1.1)=6),
+    // чтобы пять операций стоимостью 1 не упёрлись в него раньше времени:
+    // тест проверяет предупреждение по времени, а не отказ по энергии.
+    await db.days.put({
+      onDate,
+      profile: 'отпуск',
+      energyPhysical: null,
+      energyMental: null,
+      budget: 18,
+      loadFactors: [],
+      focusOperationId: null,
+      blockedWindows: [],
+    })
+
+    // Окно «вечер» — 150 минут. Четыре операции без оценки уже
+    // «съедают» 4×30=120 по грубой прикидке, но это не факт.
+    for (const code of ['u1', 'u2', 'u3', 'u4']) {
+      await createOperation(
+        operationInput(cpId, { code, plannedFor: onDate, window: 'вечер', durationMin: null }),
+      )
+    }
+    // Известно точно: 40 минут. 40 + 120 (оценка) = 160 > 150, но
+    // 40 само по себе в 150 укладывается — превышение не гарантировано.
+    const opId = await createOperation(
+      operationInput(cpId, { code: 'op-new', energyCost: 1, durationMin: 40 }),
+    )
+
+    const result = await canPlanOperation(opId, onDate, 'вечер')
+    expect(result.ok).toBe(true)
+    expect(result.warning).toMatch(/оценки/)
+  })
+
+  it('операция не планируется, если не хватает энергии, даже когда минут хватает', async () => {
+    const cpId = await newCheckpointId()
+    const onDate = '2026-03-15'
+
+    const day: Day = {
+      onDate,
+      profile: 'болезнь',
+      energyPhysical: null,
+      energyMental: null,
+      budget: 4,
+      loadFactors: [],
+      focusOperationId: null,
+      blockedWindows: ['дорога_туда', 'работа', 'обед', 'дорога_обратно', 'поздний_вечер'],
+    }
+    await db.days.put(day)
+
+    // Обе операции без вида «контакт» и без места — тип по умолчанию
+    // умственный. Умственный бюджет «болезнь» = round(5×0.3) = 2,
+    // op-busy уже занимает его целиком — свободно 0.
+    await createOperation(
+      operationInput(cpId, {
+        code: 'op-busy',
+        energyCost: 2,
+        plannedFor: onDate,
+        window: 'утро',
+        durationMin: 20,
+      }),
+    )
+    const opId = await createOperation(
+      operationInput(cpId, { code: 'op-new', energyCost: 1, durationMin: 20 }),
+    )
+
+    // «Вечер» не заблокирован при болезни и не занят по времени.
+    const result = await canPlanOperation(opId, onDate, 'вечер')
+    expect(result.ok).toBe(false)
+    expect(result.reason).toMatch(/умственн.*исчерпан/i)
+  })
+})
+
+describe('операции от процедур требуют длительность', () => {
+  it('операция от шага процедуры без длительности отклоняется', async () => {
+    await expect(
+      createOperation(
+        operationInput(null, {
+          procStepId: 'step-1',
+          durationMin: null,
+        }),
+      ),
+    ).rejects.toThrow()
+  })
+
+  it('операция от шага процедуры с указанной длительностью создаётся', async () => {
+    const id = await createOperation(
+      operationInput(null, { procStepId: 'step-1', durationMin: 120 }),
+    )
+    expect(await getOperation(id)).toBeDefined()
+  })
+})
+
+describe('shouldCheckPlanning — когда проверять при обновлении', () => {
+  function baseOp(overrides: Partial<Operation> = {}): Operation {
+    return {
+      id: 'op-1',
+      checkpointId: 'cp-1',
+      cycleDayId: null,
+      procStepId: null,
+      placeId: null,
+      contactId: null,
+      code: 'op-1',
+      title: 'Операция',
+      kind: 'работа',
+      status: 'не_начата',
+      energyCost: 2,
+      precision: false,
+      effort: false,
+      microVersion: null,
+      afterId: null,
+      tags: [],
+      plannedFor: '2026-03-20',
+      doneAt: null,
+      window: 'вечер',
+      durationMin: 30,
+      durationActualMin: null,
+      ...overrides,
+    }
+  }
+
+  it('не проверяет смену только статуса', () => {
+    expect(shouldCheckPlanning(baseOp(), { status: 'выполнена' })).toBe(false)
+  })
+
+  it('не проверяет снятие с дня (plannedFor → null)', () => {
+    expect(shouldCheckPlanning(baseOp(), { plannedFor: null })).toBe(false)
+  })
+
+  it('не проверяет уменьшение стоимости', () => {
+    expect(shouldCheckPlanning(baseOp({ energyCost: 3 }), { energyCost: 2 })).toBe(false)
+  })
+
+  it('не проверяет уменьшение длительности', () => {
+    expect(shouldCheckPlanning(baseOp({ durationMin: 60 }), { durationMin: 30 })).toBe(false)
+  })
+
+  it('не проверяет правку title/tags/microVersion/afterId', () => {
+    expect(
+      shouldCheckPlanning(baseOp(), { title: 'Другое название', tags: ['x'], microVersion: 'мин.' }),
+    ).toBe(false)
+  })
+
+  it('проверяет постановку в день (plannedFor: null → дата) при выбранном окне', () => {
+    expect(
+      shouldCheckPlanning(baseOp({ plannedFor: null }), { plannedFor: '2026-03-20' }),
+    ).toBe(true)
+  })
+
+  it('проверяет перенос на другой день', () => {
+    expect(shouldCheckPlanning(baseOp(), { plannedFor: '2026-03-21' })).toBe(true)
+  })
+
+  it('проверяет смену окна при непустом plannedFor', () => {
+    expect(shouldCheckPlanning(baseOp(), { window: 'обед' })).toBe(true)
+  })
+
+  it('проверяет увеличение стоимости у уже запланированной операции', () => {
+    expect(shouldCheckPlanning(baseOp(), { energyCost: 3 })).toBe(true)
+  })
+
+  it('проверяет увеличение длительности у уже запланированной операции', () => {
+    expect(shouldCheckPlanning(baseOp(), { durationMin: 60 })).toBe(true)
+  })
+})
+
+describe('repo.updateOperation — проверка планирования вызывается по правилам shouldCheckPlanning', () => {
+  it('отметка «выполнена» при превышенном бюджете проходит', async () => {
+    const cpId = await newCheckpointId()
+    const onDate = '2026-03-22'
+    await db.days.put({
+      onDate,
+      profile: 'будни',
+      energyPhysical: null,
+      energyMental: null,
+      budget: 11,
+      loadFactors: [],
+      focusOperationId: null,
+      blockedWindows: [],
+    })
+
+    const opId = await createOperation(
+      operationInput(cpId, { energyCost: 3, plannedFor: onDate, window: 'вечер', durationMin: 20 }),
+    )
+
+    // Бюджет схлопывается не через операцию, а позже — через факторы дня.
+    await db.days.update(onDate, {
+      loadFactors: [{ name: 'обострение', category: 'здоровье', value: 27 }],
+    })
+    expect((await computeDayBudget(onDate)).over).toBe(true)
+
+    await expect(updateOperation(opId, { status: 'выполнена' })).resolves.toBeUndefined()
+    expect((await getOperation(opId))?.status).toBe('выполнена')
+  })
+
+  it('снятие операции с дня проходит', async () => {
+    const cpId = await newCheckpointId()
+    const opId = await createOperation(
+      operationInput(cpId, { energyCost: 3, plannedFor: '2026-03-23', window: 'обед', durationMin: 55 }),
+    )
+
+    await expect(updateOperation(opId, { plannedFor: null })).resolves.toBeUndefined()
+    expect((await getOperation(opId))?.plannedFor).toBeNull()
+  })
+
+  it('повышение стоимости у запланированной операции при исчерпанном бюджете отклоняется', async () => {
+    const cpId = await newCheckpointId()
+    const onDate = '2026-03-24'
+    await db.days.put({
+      onDate,
+      profile: 'будни', // умственный бюджет типа round(5×0.6) = 3
+      energyPhysical: null,
+      energyMental: null,
+      budget: 11,
+      loadFactors: [],
+      focusOperationId: null,
+      blockedWindows: [],
+    })
+
+    // Обе операции без вида «контакт» и без места — тип умственный.
+    // Каждая стоит 1, план типа = 2 из бюджета 3.
+    const opId = await createOperation(
+      operationInput(cpId, { energyCost: 1, plannedFor: onDate, window: 'вечер', durationMin: 20 }),
+    )
+    await createOperation(
+      operationInput(cpId, { code: 'op-2', energyCost: 1, plannedFor: onDate, window: 'обед', durationMin: 10 }),
+    )
+
+    // Собственный текущий след opId (1) исключается из базы — но даже
+    // без него свободно только 3 − 1(op-2) = 2, а претендует на 3.
+    await expect(updateOperation(opId, { energyCost: 3 })).rejects.toThrow()
+  })
+
+  it('понижение стоимости проходит', async () => {
+    const cpId = await newCheckpointId()
+    const onDate = '2026-03-25'
+    await db.days.put({
+      onDate,
+      profile: 'болезнь',
+      energyPhysical: null,
+      energyMental: null,
+      budget: 4,
+      loadFactors: [],
+      focusOperationId: null,
+      blockedWindows: [],
+    })
+
+    const opId = await createOperation(
+      operationInput(cpId, { energyCost: 2, plannedFor: onDate, window: 'вечер', durationMin: 20 }),
+    )
+
+    await expect(updateOperation(opId, { energyCost: 1 })).resolves.toBeUndefined()
+    expect((await getOperation(opId))?.energyCost).toBe(1)
+  })
+
+  it('перенос на другой день проверяется заново', async () => {
+    const cpId = await newCheckpointId()
+    const day2 = '2026-03-28'
+    await db.days.put({
+      onDate: day2,
+      profile: 'будни',
+      energyPhysical: null,
+      energyMental: null,
+      budget: 11,
+      loadFactors: [],
+      focusOperationId: null,
+      blockedWindows: ['вечер'],
+    })
+
+    const opId = await createOperation(
+      operationInput(cpId, { energyCost: 1, plannedFor: '2026-03-27', window: 'вечер', durationMin: 30 }),
+    )
+
+    // На новый день «вечер» занят явно — перенос должен отклониться.
+    await expect(updateOperation(opId, { plannedFor: day2 })).rejects.toThrow()
+  })
+})

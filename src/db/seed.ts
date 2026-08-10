@@ -4,7 +4,7 @@
  */
 
 import { db } from './schema'
-import type { Directive, Fund, Place } from './schema'
+import type { Directive, Fund, Place, DayWindow } from './schema'
 
 /* ────────────────────────────────────────────────────────────
    Директивы. Порядок и типы — из Главная_цель.md и заметок
@@ -109,11 +109,27 @@ export const PLACES: Place[] = [
   },
 ]
 
+/* ────────────────────────────────────────────────────────────
+   Окна дня. Справочник из Время.md — границы ориентировочные,
+   пользователь их обычно не создаёт и не редактирует.
+   ──────────────────────────────────────────────────────────── */
+
+export const WINDOWS: DayWindow[] = [
+  { code: 'утро', title: 'Подъём', startsAt: '07:30', endsAt: '08:30', idx: 0, blockedByDefault: false },
+  { code: 'дорога_туда', title: 'Дорога', startsAt: '08:30', endsAt: '09:00', idx: 1, blockedByDefault: true },
+  { code: 'работа', title: 'Рабочее', startsAt: '09:00', endsAt: '19:00', idx: 2, blockedByDefault: true },
+  { code: 'обед', title: 'Обед', startsAt: '13:00', endsAt: '14:00', idx: 3, blockedByDefault: false },
+  { code: 'дорога_обратно', title: 'Дорога', startsAt: '19:00', endsAt: '19:30', idx: 4, blockedByDefault: true },
+  { code: 'вечер', title: 'Вечер', startsAt: '19:30', endsAt: '22:00', idx: 5, blockedByDefault: false },
+  { code: 'поздний_вечер', title: 'Поздний вечер', startsAt: '22:00', endsAt: '23:00', idx: 6, blockedByDefault: false },
+]
+
 /** Upsert стартовых данных. Безопасно перезапускать. */
 export async function seed(): Promise<void> {
-  await db.transaction('rw', db.directives, db.funds, db.places, async () => {
+  await db.transaction('rw', db.directives, db.funds, db.places, db.windows, async () => {
     await db.directives.bulkPut(DIRECTIVES)
     await db.funds.bulkPut(FUNDS)
     await db.places.bulkPut(PLACES)
+    await db.windows.bulkPut(WINDOWS)
   })
 }
