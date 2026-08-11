@@ -68,16 +68,20 @@ function operationInput(
     contactId: null,
     code: 'op-1',
     title: 'Тестовая операция',
-    kind: 'работа',
+    kind: 'действие',
     status: 'не_начата',
     energyCost: 1,
     precision: false,
     effort: false,
     microVersion: null,
     afterId: null,
+    notBeforeMin: null,
+    templateOpId: null,
+    overrideKind: 'нет',
     tags: [],
     plannedFor: null,
     doneAt: null,
+    doneAtTs: null,
     window: null,
     durationMin: null,
     durationActualMin: null,
@@ -100,12 +104,12 @@ describe('deriveEnergyType — тип выводится, а не вводитс
   })
 
   it('место с фактором «социальное напряжение» тоже даёт социальный', () => {
-    const type = deriveEnergyType({ kind: 'работа', effort: false }, SOCIAL_PLACE)
+    const type = deriveEnergyType({ kind: 'действие', effort: false }, SOCIAL_PLACE)
     expect(type).toBe('социальный')
   })
 
   it('место с сенсорной перегрузкой даёт сенсорный', () => {
-    const type = deriveEnergyType({ kind: 'работа', effort: false }, SENSORY_PLACE)
+    const type = deriveEnergyType({ kind: 'действие', effort: false }, SENSORY_PLACE)
     expect(type).toBe('сенсорный')
   })
 
@@ -113,12 +117,12 @@ describe('deriveEnergyType — тип выводится, а не вводитс
     // precision не входит в сигнатуру deriveEnergyType: у прецизионной
     // операции нет других отличительных обстоятельств, она попадает
     // под общий дефолт умственного (см. Энергия.md).
-    const type = deriveEnergyType({ kind: 'работа', effort: false }, null)
+    const type = deriveEnergyType({ kind: 'действие', effort: false }, null)
     expect(type).toBe('умственный')
   })
 
   it('явное усилие даёт физический — единственный тип, который вводится', () => {
-    const type = deriveEnergyType({ kind: 'работа', effort: true }, null)
+    const type = deriveEnergyType({ kind: 'действие', effort: true }, null)
     expect(type).toBe('физический')
   })
 
@@ -151,11 +155,13 @@ describe('типы не заменяют друг друга', () => {
     )
     const blocked = await canPlanOperation(anotherContact, onDate, 'вечер')
     expect(blocked.ok).toBe(false)
-    expect(blocked.reason).toMatch(/социальн.*исчерпан/i)
+    // Формулировка задаётся спецификацией (Энергия.md), не подгоняется
+    // под тест: «Тип занят ...» (см. задача 3, п. 0.3).
+    expect(blocked.reason).toMatch(/социальн.*занят/i)
 
     // Физический бюджет в этот день ещё нетронут — операция с effort проходит.
     const physicalOp = await createOperation(
-      operationInput(cpId, { code: 'physical-1', kind: 'работа', effort: true, energyCost: 1, durationMin: 10 }),
+      operationInput(cpId, { code: 'physical-1', kind: 'действие', effort: true, energyCost: 1, durationMin: 10 }),
     )
     const allowed = await canPlanOperation(physicalOp, onDate, 'вечер')
     expect(allowed.ok).toBe(true)

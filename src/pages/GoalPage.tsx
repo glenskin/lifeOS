@@ -16,8 +16,18 @@ import {
 import { checkPlanCapacity } from '../db/computed'
 
 const INFLUENCES: Influence[] = ['улучшение', 'поддержание', 'предотвращение']
-const KINDS: OperationKind[] = ['работа', 'контакт', 'ожидание']
-const COSTS: EnergyCost[] = [1, 2, 3]
+const KINDS: OperationKind[] = ['действие', 'контакт', 'ожидание']
+/**
+ * Слова, не цифры (см. задача 3, п. 5.3): голая цифра без подписи не
+ * объясняет разницу между 2 и 3. В базе остаётся число, в интерфейсе
+ * числа не показываются. Порядок — как в спецификации.
+ */
+const COST_LABELS: { cost: EnergyCost; label: string }[] = [
+  { cost: 1, label: 'легко' },
+  { cost: 2, label: 'обычно' },
+  { cost: 3, label: 'тяжело' },
+  { cost: 0, label: 'ноль' },
+]
 
 const today = () => new Date().toISOString().slice(0, 10)
 
@@ -262,8 +272,8 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
   const ops = useLiveQuery(() => listOperationsByCheckpoint(checkpointId), [checkpointId])
   const windows = useLiveQuery(() => db.windows.orderBy('idx').toArray(), [])
   const [title, setTitle] = useState('')
-  const [kind, setKind] = useState<OperationKind>('работа')
-  const [cost, setCost] = useState<EnergyCost>(1)
+  const [kind, setKind] = useState<OperationKind>('действие')
+  const [cost, setCost] = useState<EnergyCost>(2)
   const [plannedFor, setPlannedFor] = useState('')
   const [windowCode, setWindowCode] = useState<WindowCode | ''>('')
   const [durationMin, setDurationMin] = useState('')
@@ -286,7 +296,7 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
       let warn: string | undefined
       if (plannedVal && windowVal) {
         const check = await checkPlanCapacity(
-          { energyCost: cost, durationMin: durationVal, kind, effort, placeId: null },
+          { energyCost: cost, durationMin: durationVal, kind, effort, placeId: null, cycleDayId: null },
           plannedVal,
           windowVal,
         )
@@ -307,9 +317,13 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
         effort,
         microVersion: null,
         afterId: null,
+        notBeforeMin: null,
+        templateOpId: null,
+        overrideKind: 'нет',
         tags: [],
         plannedFor: plannedVal,
         doneAt: null,
+        doneAtTs: null,
         window: windowVal,
         durationMin: durationVal,
         durationActualMin: null,
@@ -349,68 +363,110 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
         </div>
       )}
 
-      <form onSubmit={submit} style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-        <input
-          type="text"
-          placeholder="Операция"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          style={{ flex: '1 1 160px' }}
-        />
-        <select value={kind} onChange={(e) => setKind(e.target.value as OperationKind)} style={{ width: 110 }}>
-          {KINDS.map((k) => (
-            <option key={k} value={k}>
-              {k}
-            </option>
-          ))}
-        </select>
-        <select
-          value={cost}
-          onChange={(e) => setCost(Number(e.target.value) as EnergyCost)}
-          style={{ width: 60 }}
-        >
-          {COSTS.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <input
-          type="date"
-          value={plannedFor}
-          onChange={(e) => setPlannedFor(e.target.value)}
-          style={{ width: 140 }}
-        />
-        <select
-          value={windowCode}
-          onChange={(e) => setWindowCode(e.target.value as WindowCode | '')}
-          style={{ width: 130 }}
-        >
-          <option value="">без окна</option>
-          {windows?.map((w) => (
-            <option key={w.code} value={w.code}>
-              {w.title}
-            </option>
-          ))}
-        </select>
-        <input
-          type="number"
-          min={1}
-          placeholder="мин"
-          value={durationMin}
-          onChange={(e) => setDurationMin(e.target.value)}
-          style={{ width: 70 }}
-        />
-        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <input type="checkbox" checked={precision} onChange={(e) => setPrecision(e.target.checked)} />
-          прецизионная
-        </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <input type="checkbox" checked={effort} onChange={(e) => setEffort(e.target.checked)} />
-          усилие
-        </label>
-        <button className="btn" type="submit">
-          +
+      <form onSubmit={submit} style={{ marginTop: 10, maxWidth: 520 }}>
+        <div className="field">
+          <label className="f-l" htmlFor={`op-title-${checkpointId}`}>
+            Название
+          </label>
+          <input
+            id={`op-title-${checkpointId}`}
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </div>
+
+        <div className="field-row">
+          <div>
+            <label className="f-l" htmlFor={`op-kind-${checkpointId}`}>
+              Вид
+            </label>
+            <select
+              id={`op-kind-${checkpointId}`}
+              value={kind}
+              onChange={(e) => setKind(e.target.value as OperationKind)}
+            >
+              {KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="f-l" htmlFor={`op-date-${checkpointId}`}>
+              Дата
+            </label>
+            <input
+              id={`op-date-${checkpointId}`}
+              type="date"
+              value={plannedFor}
+              onChange={(e) => setPlannedFor(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="field-row">
+          <div>
+            <label className="f-l" htmlFor={`op-window-${checkpointId}`}>
+              Окно
+            </label>
+            <select
+              id={`op-window-${checkpointId}`}
+              value={windowCode}
+              onChange={(e) => setWindowCode(e.target.value as WindowCode | '')}
+            >
+              <option value="">в любое время</option>
+              {windows?.map((w) => (
+                <option key={w.code} value={w.code}>
+                  {w.title}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="f-l" htmlFor={`op-duration-${checkpointId}`}>
+              Сколько минут
+            </label>
+            <input
+              id={`op-duration-${checkpointId}`}
+              type="number"
+              min={1}
+              value={durationMin}
+              onChange={(e) => setDurationMin(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="field">
+          <span className="f-l">Сколько сил</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {COST_LABELS.map(({ cost: c, label }) => (
+              <button
+                key={c}
+                type="button"
+                className={`btn${cost === c ? ' p' : ''}`}
+                onClick={() => setCost(c)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="field" style={{ display: 'flex', gap: 16 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <input type="checkbox" checked={precision} onChange={(e) => setPrecision(e.target.checked)} />
+            прецизионная
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <input type="checkbox" checked={effort} onChange={(e) => setEffort(e.target.checked)} />
+            усилие
+          </label>
+        </div>
+
+        <button className="btn p" type="submit">
+          Добавить операцию
         </button>
       </form>
       {error && (

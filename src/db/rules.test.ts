@@ -9,7 +9,17 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from './schema'
 import type { Goal, Checkpoint, Day } from './schema'
 import { computeDayBudget } from './computed'
-import { createGoal, createCheckpoint, createOperation, updateOperation, getOperation } from './repo'
+import {
+  createGoal,
+  createCheckpoint,
+  createOperation,
+  updateOperation,
+  getOperation,
+  createCycle,
+  createCycleOp,
+  ensureInstances,
+  overrideInstanceOp,
+} from './repo'
 
 beforeEach(async () => {
   await Promise.all([
@@ -17,6 +27,9 @@ beforeEach(async () => {
     db.checkpoints.clear(),
     db.operations.clear(),
     db.days.clear(),
+    db.cycles.clear(),
+    db.cycleOps.clear(),
+    db.cycleInstances.clear(),
   ])
 })
 
@@ -117,7 +130,10 @@ describe('бюджет дня', () => {
     const onDate = '2026-03-10'
     const day: Day = {
       onDate,
-      profile: 'болезнь',
+      profile: 'буднидома',
+      // состояние «болезнь» отдельно от профиля (см. Состояние.md):
+      // умственный пул буднидома×болезнь = round(2×2×1.0×0.4) = 2.
+      state: 'болезнь',
       energyPhysical: null,
       energyMental: null,
       budget: 0,
@@ -138,16 +154,20 @@ describe('бюджет дня', () => {
       contactId: null,
       code: 'op-1',
       title: 'Тяжёлая операция',
-      kind: 'работа',
+      kind: 'действие',
       status: 'сегодня',
       energyCost: 3,
       precision: false,
       effort: false,
       microVersion: null,
       afterId: null,
+      notBeforeMin: null,
+      templateOpId: null,
+      overrideKind: 'нет',
       tags: [],
       plannedFor: onDate,
       doneAt: null,
+      doneAtTs: null,
       window: null,
       durationMin: null,
       durationActualMin: null,
@@ -160,24 +180,31 @@ describe('бюджет дня', () => {
       contactId: null,
       code: 'op-2',
       title: 'Ещё одна операция',
-      kind: 'работа',
+      kind: 'действие',
       status: 'сегодня',
       energyCost: 2,
       precision: false,
       effort: false,
       microVersion: null,
       afterId: null,
+      notBeforeMin: null,
+      templateOpId: null,
+      overrideKind: 'нет',
       tags: [],
       plannedFor: onDate,
       doneAt: null,
+      doneAtTs: null,
       window: null,
       durationMin: null,
       durationActualMin: null,
     })
 
-    // budget для «болезнь» = 4, план = 3 + 2 = 5 — план уже превышает бюджет.
+    // Обе операции без вида «контакт» и без места — тип умственный.
+    // Умственный пул при состоянии «болезнь» = 2, план = 3 + 2 = 5 —
+    // план уже превышает пул.
     const budget = await computeDayBudget(onDate)
-    expect(budget.over).toBe(true)
+    const mental = budget.find((t) => t.type === 'умственный')!
+    expect(mental.byGoals).toBeGreaterThan(mental.total)
 
     // Несмотря на превышение, отметить уже запланированную операцию
     // выполненной ничто не мешает — правило запрещает блокировать
@@ -190,14 +217,45 @@ describe('бюджет дня', () => {
 
 /* ────────────────────────────────────────────────────────────
    Циклы: шаблон (Cycle + CycleOp) отдельно от экземпляра дня
-   (CycleDay). В repo.ts нет ни одной функции для cycles/cycleOps/
-   cycleDays — слой ещё не написан.
+   (CycleInstance). Реализовано в repo.ts: ensureInstances,
+   overrideInstanceOp (см. также подробное покрытие в cycles.test.ts).
    ──────────────────────────────────────────────────────────── */
 
 describe('циклы: шаблон и экземпляр дня', () => {
-  it.todo(
-    'замена операции в цикле меняет экземпляр дня, но не шаблон — замена операции конкретного cycleDay не должна изменять связанные cycleOps; слоя repo для cycles/cycleOps/cycleDays пока нет',
-  )
+  // Цитата правила (CLAUDE.md): «замена операции в цикле меняет
+  // экземпляр дня, но не шаблон».
+  it('замена операции в цикле меняет экземпляр дня, но не шаблон', async () => {
+    const cycleId = await createCycle({
+      directiveId: 1,
+      code: 'т',
+      title: 'Тестовый цикл',
+      periodicity: { kind: 'ежедневно' },
+      window: null,
+      dependsOnCycleId: null,
+      tracked: true,
+      placeId: null,
+      physicalActivity: false,
+      paused: false,
+    })
+    const templateOpId = await createCycleOp({
+      cycleId,
+      code: 'тA',
+      title: 'Стретчинг',
+      energyCost: 1,
+      effort: false,
+      microVersion: null,
+      durationMin: null,
+      idx: 0,
+    })
+
+    const [instance] = await ensureInstances('2026-05-01')
+    const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
+
+    await overrideInstanceOp(instance.id, op.id, 'замена', 'Китайская гимнастика')
+
+    expect((await getOperation(op.id))?.title).toBe('Китайская гимнастика')
+    expect((await db.cycleOps.get(templateOpId))?.title).toBe('Стретчинг')
+  })
 })
 
 /* ────────────────────────────────────────────────────────────
@@ -217,16 +275,20 @@ describe('операция принадлежит ровно одному вла
         contactId: null,
         code: 'op-x',
         title: 'Без владельца',
-        kind: 'работа',
+        kind: 'действие',
         status: 'не_начата',
         energyCost: 1,
         precision: false,
         effort: false,
         microVersion: null,
         afterId: null,
+        notBeforeMin: null,
+        templateOpId: null,
+        overrideKind: 'нет',
         tags: [],
         plannedFor: null,
         doneAt: null,
+        doneAtTs: null,
         window: null,
         durationMin: null,
         durationActualMin: null,
@@ -246,16 +308,20 @@ describe('операция принадлежит ровно одному вла
         contactId: null,
         code: 'op-y',
         title: 'Два владельца',
-        kind: 'работа',
+        kind: 'действие',
         status: 'не_начата',
         energyCost: 1,
         precision: false,
         effort: false,
         microVersion: null,
         afterId: null,
+        notBeforeMin: null,
+        templateOpId: null,
+        overrideKind: 'нет',
         tags: [],
         plannedFor: null,
         doneAt: null,
+        doneAtTs: null,
         window: null,
         durationMin: null,
         durationActualMin: null,
@@ -274,16 +340,20 @@ describe('операция принадлежит ровно одному вла
       contactId: null,
       code: 'op-z',
       title: 'Один владелец',
-      kind: 'работа',
+      kind: 'действие',
       status: 'не_начата',
       energyCost: 1,
       precision: false,
       effort: false,
       microVersion: null,
       afterId: null,
+      notBeforeMin: null,
+      templateOpId: null,
+      overrideKind: 'нет',
       tags: [],
       plannedFor: null,
       doneAt: null,
+      doneAtTs: null,
       window: null,
       durationMin: null,
       durationActualMin: null,

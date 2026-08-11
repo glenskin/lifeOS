@@ -17,12 +17,17 @@ import './index.css'
 import App from './App.tsx'
 import { seed } from './db/seed'
 
-seed()
-
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
-  </StrictMode>,
-)
+// Дождаться сида, а не запустить фоном: ensureInstances на «Сегодня»
+// стартует в эффекте сразу при монтировании и читает db.cycles — если
+// рендер опередит запись сида, экземпляры циклов на первый заход
+// молча не создадутся вовсе (см. задача 3 — обнаружено вручную в
+// браузере, тестами на fake-indexeddb не ловится).
+seed().then(() => {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
+    </StrictMode>,
+  )
+})

@@ -19,8 +19,12 @@ export type GoalPhase = 'разведка' | 'проектирование' | '�
 /** Определяет, ждать ли сдвига директивы при закрытии цели. */
 export type Influence = 'улучшение' | 'поддержание' | 'предотвращение'
 
-/** Механика выполнения, не содержание. Содержание задаёт директива. */
-export type OperationKind = 'работа' | 'контакт' | 'ожидание'
+/**
+ * Механика выполнения, не содержание. Содержание задаёт директива.
+ * Было 'работа' — переименовано в 'действие': пересекалось со словом
+ * «работа» в значении найма (см. задача 3, п. 5.1).
+ */
+export type OperationKind = 'действие' | 'контакт' | 'ожидание'
 
 export type OperationStatus =
   | 'не_начата'
@@ -29,8 +33,15 @@ export type OperationStatus =
   | 'перенесена'
   | 'ожидание'
   | 'заблокирована'
+  /** Экземпляр цикла: операция дня не выполнена (см. Циклы.md#Отслеживание). */
+  | 'пропущена'
 
-export type EnergyCost = 1 | 2 | 3
+/**
+ * 0 допустим для любой операции — у большинства бытовых циклов
+ * энергия не расходуется вовсе, время идёт без энергии (см. Энергия.md,
+ * задача 3, часть 1). Для операции цикла 0 — значение по умолчанию.
+ */
+export type EnergyCost = 0 | 1 | 2 | 3
 
 export type Category = 'жёлтая' | 'зелёная' | 'оранжевая' | 'фиолетовая' | 'бирюзовая' | 'красная'
 
@@ -43,19 +54,37 @@ export type EntryKind = 'доход' | 'альфа_пассив' | 'бета_п�
 /** Е — единовременный, П — продолжительный. Обозначения из архива 2017. */
 export type EntryMode = 'Е' | 'П'
 
-export type DayProfile = 'будни' | 'выходные' | 'отпуск' | 'болезнь' | 'дистанция'
+/**
+ * Профиль — про расписание (какие окна доступны), не про самочувствие
+ * (см. Режим_дня.md#ПРОФИЛИ_РЕЖИМА). «Болезнь» здесь больше нет —
+ * она целиком переехала в State: болеть можно и в выходной.
+ */
+export type DayProfile = 'буднидома' | 'будниофис' | 'выходные' | 'отпуск' | 'дистанция3'
+
+/**
+ * Состояние — вторая, независимая от профиля ось: сколько ресурса
+ * доступно сегодня (см. Состояние.md). Единственный владелец таблицы
+ * множителей — LIMITS.stateMultiplier.
+ */
+export type State = 'обычное' | 'сниженныйтонус' | 'болезнь' | 'напределе'
 
 export type EventSource = 'внешнее' | 'внутреннее' | 'бета_сигнал'
 
 export type EventLevel = 'омега' | 'альфа' | 'бета' | 'без_последствий'
 
-export type Periodicity =
-  | 'ежедневно'
-  | 'дни_недели'
-  | 'раз_в_неделю'
-  | 'n_раз_в_неделю'
-  | 'раз_в_период'
-  | 'по_событию'
+/**
+ * Четыре формы (см. Циклы.md#Периодичность): ежедневно · по дням
+ * недели · раз в период (интервал от факта, не от календаря —
+ * см. Циклы.md, задача 3, часть 2) · по случаю (не порождается по
+ * расписанию, только явным действием). Убрана была только «N раз
+ * в неделю» — миграция v3→v4 переводит именно её в дни_недели с
+ * пустым списком и паузой, остальные формы переносятся без потерь.
+ */
+export type CyclePeriodicity =
+  | { kind: 'ежедневно' }
+  | { kind: 'дни_недели'; days: number[] }
+  | { kind: 'interval'; minDays: number }
+  | { kind: 'по_случаю' }
 
 /**
  * Умственный и социальный выводятся из вида операции, сенсорный — из
@@ -66,6 +95,14 @@ export type Periodicity =
  * отмечаемый явно, через Operation.effort (см. Энергия.md).
  */
 export type EnergyType = 'физический' | 'умственный' | 'социальный' | 'сенсорный'
+
+/**
+ * Разовая перегрузка операции экземпляра цикла: заменить, пропустить
+ * или сократить до микроверсии — шаблон при этом не трогается
+ * (см. Циклы.md#Разовая_замена). Применимо только к операциям,
+ * принадлежащим cycleDayId; для прочих владельцев остаётся 'нет'.
+ */
+export type OperationOverride = 'нет' | 'замена' | 'пропуск' | 'микро'
 
 /* ────────────────────────────────────────────────────────────
    Ω — справочники
@@ -79,6 +116,12 @@ export interface Directive {
   /** Контрольная точка состояния: краткая оценка и дата среза. */
   stateNote: string | null
   stateAt: string | null
+  /**
+   * Операции циклов этой директивы сворачиваются в одну строку на
+   * «Сегодня» — важность задаётся директивой, а не длительностью
+   * (см. задача 3, п. 4.4). Операции целей не сворачиваются никогда.
+   */
+  collapseOnToday: boolean
 }
 
 /** У места есть профиль нагрузки: одна операция дома и в зале стоит по-разному. */
@@ -102,6 +145,8 @@ export type WindowCode =
   | 'дорога_обратно'
   | 'вечер'
   | 'поздний_вечер'
+  /** Широкое дневное окно вне занятости наймом — для циклов вроде интервального фитнеса. */
+  | 'день'
 
 export interface DayWindow {
   code: WindowCode
@@ -112,6 +157,14 @@ export interface DayWindow {
   idx: number
   /** Занято по умолчанию: работа, дорога. Профиль дня может переопределить. */
   blockedByDefault: boolean
+  /**
+   * Свободная вместимость, которую задаёт пользователь в настройках
+   * окна — не длина интервала (см. задача 3, п. 4.2). Рабочее окно
+   * длится 600 минут, но свободно от силы 30–60: остальное занято
+   * наймом. computeWindowCapacity считает вместимость отсюда, а не
+   * из startsAt/endsAt.
+   */
+  capacityMin: number
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -179,10 +232,34 @@ export interface Operation {
   microVersion: string | null
   /** Последовательность вместо слияния: порядок задан явно. */
   afterId: string | null
+  /**
+   * Автономный интервал: доступна не раньше, чем через N минут после
+   * завершения afterId — время идёт само, без пользователя (стирка,
+   * духовка, срок изготовления во внешней системе). null при afterId
+   * = null не имеет смысла; действует только вместе с afterId
+   * (см. Время.md#АВТОНОМНЫЙ_ИНТЕРВАЛ, задача 3, часть 3).
+   */
+  notBeforeMin: number | null
+  /**
+   * Для операций экземпляра цикла (cycleDayId ≠ null): id CycleOp,
+   * состав которого унаследован. null — операция добавлена только
+   * на сегодня, в шаблоне её нет (см. Циклы.md#Экземпляр_создаётся_из_периодичности).
+   */
+  templateOpId: string | null
+  /** Что сделано с унаследованной операцией сегодня. Не трогает шаблон. */
+  overrideKind: OperationOverride
   /** Оси группировки: одна-поездка, один-инвентарь, один-контакт, пока-жду. */
   tags: string[]
   plannedFor: string | null
   doneAt: string | null
+  /**
+   * Момент завершения (ISO-инстант, не календарная дата) — нужен для
+   * автономного интервала: «не раньше через N минут» считается от
+   * точного момента, не от дня. Это абсолютный инстант, а не
+   * локальная календарная дата — часовой пояс здесь уместен, в
+   * отличие от дня недели (см. п. 0.1).
+   */
+  doneAtTs: string | null
   /** В какое окно планируется. null — окно не выбрано. */
   window: WindowCode | null
   /** Оценка длительности в минутах. Заглушка, калибруется фактом. */
@@ -201,14 +278,29 @@ export interface Cycle {
   directiveId: number
   code: string
   title: string
-  periodicity: Periodicity
-  /** Для n_раз_в_неделю и дни_недели. */
-  periodicityValue: string | null
+  periodicity: CyclePeriodicity
   window: WindowCode | null
   dependsOnCycleId: string | null
-  /** false — выполняется автономно, без системы. Бывшее «готовое решение». */
+  /**
+   * Единственная роль — участие в баллах (см. задача 3, п. 1.2).
+   * На бюджет энергии и на видимость на «Сегодня» больше не влияет:
+   * эту работу делает стоимость 0 у большинства бытовых операций.
+   */
   tracked: boolean
   placeId: string | null
+  /**
+   * Цикл физической активности целиком — все его операции получают
+   * effort=true автоматически при инстанцировании (см. Энергия.md,
+   * «Исключение, где он проставляется автоматически»). Снимается
+   * вручную на экземпляре, шаблон не трогает.
+   */
+  physicalActivity: boolean
+  /**
+   * Размыкатель цепи (14 пропусков подряд) или миграция формы
+   * «N раз в неделю» ставят сюда true. Пауза — не удаление:
+   * ensureInstances просто не порождает экземпляры для цикла на паузе.
+   */
+  paused: boolean
 }
 
 export interface CycleOp {
@@ -216,20 +308,33 @@ export interface CycleOp {
   cycleId: string
   code: string
   title: string
+  /** 0 — значение по умолчанию для операции цикла (см. задача 3, п. 1.1). */
   energyCost: EnergyCost
   /** Задаётся раз на шаблоне — при создании экземпляра дня копируется в Operation.effort без ручного ввода. */
   effort: boolean
   microVersion: string | null
+  /** Оценка длительности — цикл занимает окно всегда, вне зависимости от energyCost (см. задача 3, п. 1.3). */
+  durationMin: number | null
   idx: number
 }
 
-export interface CycleDay {
+export type CycleInstanceStatus = 'запланирован' | 'частично' | 'выполнен' | 'пропущен'
+
+/**
+ * Экземпляр дня. Шаблон (Cycle+CycleOp) не знает ни про даты, ни про
+ * выполнение — это единственное место, где живут отметки (см.
+ * Циклы.md#Шаблон_и_экземпляр). Операции самого экземпляра — обычные
+ * строки operations с cycleDayId = этот id: CLAUDE.md запрещает
+ * заводить под них отдельную таблицу («операция принадлежит ровно
+ * одному владельцу... не разделять на три таблицы»).
+ */
+export interface CycleInstance {
   id: string
   cycleId: string
   onDate: string
-  status: 'запланирован' | 'выполнен' | 'пропущен' | 'не_планировался'
-  /** Причина пропуска — опционально, вторым тапом. */
-  skipReason: string | null
+  status: CycleInstanceStatus
+  /** Одна и та же замена повторилась 3 раза подряд — показывается в обзоре, шаблон не меняет. */
+  suggestTemplateChange: boolean
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -351,10 +456,22 @@ export interface Estimate {
 export interface Day {
   onDate: string
   profile: DayProfile
+  /**
+   * Ресурс сегодня, независимо от профиля (см. Состояние.md). Ставится
+   * вручную одним тапом, по умолчанию — обычное. Не путать с profile:
+   * профиль про окна, state про то, сколько энергии в них есть.
+   */
+  state: State
   energyPhysical: number | null
   energyMental: number | null
-  /** Доступный бюджет: считается из профиля и факторов. */
+  /**
+   * Устаревшее поле версии 1–3: бюджет считался как одно число из
+   * BASE_BUDGET[profile]. computeDayBudget его больше не читает —
+   * пул считается по типам из LIMITS.energyCarryOps (см. computed.ts).
+   * Оставлено ради аддитивности миграции v3→v4.
+   */
   budget: number
+  /** Устаревшее поле: computeDayBudget больше не вычитает факторы нагрузки из пула. */
   loadFactors: { name: string; category: string; value: number }[]
   focusOperationId: string | null
   /** Занятые окна конкретного дня. Переопределяет blockedByDefault. */
@@ -398,29 +515,43 @@ export const LIMITS = {
    */
   defaultDurationMin: 30,
   /**
-   * Профиль переносимости — личная характеристика, задаётся раз
-   * (см. Энергия.md#ПЕРЕНОСИМОСТЬ И ЛИМИТЫ ПО ТИПАМ). Стартовые
-   * значения — самооценка автора, догадка как и остальные пороги.
+   * Переносимость задаётся в операциях, хранится в единицах
+   * (см. Энергия.md#ПЕРЕНОСИМОСТЬ_ЗАДАЁТСЯ_В_ОПЕРАЦИЯХ). Обычная
+   * операция = стоимость 2, поэтому бюджет буден = ops × 2.
+   * Стартовые значения — самооценка автора, догадка как и остальные пороги.
    */
-  energyCarry: {
-    физический: 8,
-    умственный: 5,
-    социальный: 4,
-    сенсорный: 5,
+  energyCarryOps: {
+    физический: 1,
+    умственный: 2,
+    социальный: 1,
+    сенсорный: 1,
   } as Record<EnergyType, number>,
   /**
-   * Множитель профиля дня поверх переносимости. Из Энергия.md — там
-   * заданы только будни/выходные/отпуск/болезнь; множитель для
-   * «дистанция» не описан методологией и подобран по аналогии с
-   * «болезнь» (тоже низкоресурсный день) — до проверки практикой.
+   * Множитель профиля дня поверх переносимости (см. Энергия.md).
+   * дистанция3 обнуляет социальный отдельно, в computeDayBudget —
+   * это не общий множитель типа, а исключение только для одного
+   * профиля и одного типа (см. Циклы.md/Режим_дня.md).
    */
   dayProfileEnergyMultiplier: {
-    будни: 0.6,
-    выходные: 1.0,
-    отпуск: 1.1,
-    болезнь: 0.3,
-    дистанция: 0.35,
+    буднидома: 1.0,
+    будниофис: 1.0,
+    выходные: 1.6,
+    отпуск: 1.8,
+    дистанция3: 1.6,
   } as Record<DayProfile, number>,
+  /**
+   * Единственный владелец этой таблицы — Состояние.md. Неравномерность
+   * по типам — суть состояния: «на пределе» социальная проседает
+   * втрое, физическая почти не меняется.
+   */
+  stateMultiplier: {
+    обычное: { физический: 1.0, умственный: 1.0, социальный: 1.0, сенсорный: 1.0 },
+    сниженныйтонус: { физический: 0.5, умственный: 0.6, социальный: 0.7, сенсорный: 0.6 },
+    болезнь: { физический: 0.3, умственный: 0.4, социальный: 0.3, сенсорный: 0.4 },
+    напределе: { физический: 0.9, умственный: 0.6, социальный: 0.3, сенсорный: 0.5 },
+  } as Record<State, Record<EnergyType, number>>,
+  /** Цикл, пропущенный столько дней подряд, ставится на паузу (см. Циклы.md#Отслеживание). */
+  cycleChainBreakSkips: 14,
 } as const
 
 /* ────────────────────────────────────────────────────────────
@@ -436,7 +567,7 @@ export class SusDb extends Dexie {
   operations!: EntityTable<Operation, 'id'>
   cycles!: EntityTable<Cycle, 'id'>
   cycleOps!: EntityTable<CycleOp, 'id'>
-  cycleDays!: EntityTable<CycleDay, 'id'>
+  cycleInstances!: EntityTable<CycleInstance, 'id'>
   contacts!: EntityTable<Contact, 'id'>
   interactions!: EntityTable<Interaction, 'id'>
   extSystems!: EntityTable<ExtSystem, 'id'>
@@ -497,7 +628,8 @@ export class SusDb extends Dexie {
         await tx
           .table('days')
           .toCollection()
-          .modify((d: Day) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма дня версии 1, до переименования профилей в v4
+          .modify((d: any) => {
             d.blockedWindows =
               d.profile === 'будни' ? ['дорога_туда', 'работа', 'дорога_обратно'] : []
           })
@@ -523,7 +655,124 @@ export class SusDb extends Dexie {
             op.effort = false
           })
       })
+
+    /**
+     * Аддитивно: экземпляры циклов (см. Циклы.md#Шаблон_и_экземпляр,
+     * задача 1, скорректировано задачей 3 п. 0.2 — эта версия схемы
+     * ещё не выходила за пределы разработки, второй правки достаточно,
+     * версия(5) не заводится). Только новая таблица cycleInstances —
+     * существующие индексы не трогаются. Данные переносятся, а не
+     * стираются:
+     *   - profile: будни→буднидома, дистанция→дистанция3,
+     *     болезнь как профиль исчезает — переходит в новое поле state;
+     *   - periodicity: строковая форма → { kind }. Раскладываются все
+     *     формы, кроме «N раз в неделю» (и неразличимого от нею
+     *     легаси-значения «раз_в_неделю») — только они не строятся в
+     *     расписание и переводятся в дни_недели с пустым списком и
+     *     паузой (см. Циклы.md#Периодичность, задача 3 п. 0.2);
+     *   - cycleOps: durationMin — новое поле, null для существующих;
+     *   - operations: templateOpId/overrideKind/notBeforeMin/doneAtTs —
+     *     новые поля, для всех существующих операций значений не было;
+     *   - directives: collapseOnToday — новое поле, false по умолчанию;
+     *   - windows: capacityMin — новое поле; для уже существующих окон
+     *     ставится грубая оценка, тут же перезаписываемая seed().
+     */
+    this.version(4)
+      .stores({
+        cycleInstances: 'id, cycleId, onDate, [cycleId+onDate]',
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table('days')
+          .toCollection()
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма дня версий 1–3, до введения State
+          .modify((d: any) => {
+            const legacyProfile = d.profile
+            if (legacyProfile === 'болезнь') {
+              d.profile = 'буднидома'
+              d.state = 'болезнь'
+            } else {
+              if (legacyProfile === 'будни') d.profile = 'буднидома'
+              else if (legacyProfile === 'дистанция') d.profile = 'дистанция3'
+              d.state = 'обычное'
+            }
+          })
+        await tx
+          .table('cycles')
+          .toCollection()
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма цикла версий 1–3, до введения CyclePeriodicity
+          .modify((c: any) => {
+            const legacy = c.periodicity
+            if (legacy === 'ежедневно') {
+              c.periodicity = { kind: 'ежедневно' }
+              c.paused = false
+            } else if (legacy === 'дни_недели') {
+              const days =
+                typeof c.periodicityValue === 'string' && c.periodicityValue.length > 0
+                  ? c.periodicityValue
+                      .split(',')
+                      .map((s: string) => Number(s.trim()))
+                      .filter((n: number) => !Number.isNaN(n))
+                  : []
+              c.periodicity = { kind: 'дни_недели', days }
+              c.paused = false
+            } else if (legacy === 'раз_в_период') {
+              const minDays =
+                typeof c.periodicityValue === 'string' && Number(c.periodicityValue) > 0
+                  ? Number(c.periodicityValue)
+                  : 30
+              c.periodicity = { kind: 'interval', minDays }
+              c.paused = false
+            } else if (legacy === 'по_событию') {
+              c.periodicity = { kind: 'по_случаю' }
+              c.paused = false
+            } else {
+              // раз_в_неделю / n_раз_в_неделю: единственные снятые формы
+              // (см. задача 3, п. 0.2) — расписание из них не построить.
+              c.periodicity = { kind: 'дни_недели', days: [] }
+              c.paused = true
+            }
+            delete c.periodicityValue
+            c.physicalActivity = false
+          })
+        await tx
+          .table('cycleOps')
+          .toCollection()
+          .modify((op: CycleOp) => {
+            op.durationMin = null
+          })
+        await tx
+          .table('operations')
+          .toCollection()
+          .modify((op: Operation) => {
+            op.templateOpId = null
+            op.overrideKind = 'нет'
+            op.notBeforeMin = null
+            op.doneAtTs = null
+          })
+        await tx
+          .table('directives')
+          .toCollection()
+          .modify((d: Directive) => {
+            d.collapseOnToday = false
+          })
+        await tx
+          .table('windows')
+          .toCollection()
+          .modify((w: DayWindow) => {
+            // Грубая оценка на момент миграции — seed() перезаписывает
+            // её точным значением сразу после открытия базы.
+            w.capacityMin = Math.max(0, Math.round(minutesBetweenRaw(w.startsAt, w.endsAt) * 0.3))
+          })
+      })
   }
+}
+
+/** Копия minutesBetween из computed.ts — здесь нужна только для миграции, отдельного импорта ради одной строки заводить не стали. */
+function minutesBetweenRaw(start: string, end: string): number {
+  const [sh, sm] = start.split(':').map(Number)
+  const [eh, em] = end.split(':').map(Number)
+  return eh * 60 + em - (sh * 60 + sm)
 }
 
 export const db = new SusDb()

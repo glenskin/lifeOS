@@ -68,16 +68,20 @@ function operationInput(
     contactId: null,
     code: 'op-1',
     title: 'Тестовая операция',
-    kind: 'работа',
+    kind: 'действие',
     status: 'не_начата',
     energyCost: 1,
     precision: false,
     effort: false,
     microVersion: null,
     afterId: null,
+    notBeforeMin: null,
+    templateOpId: null,
+    overrideKind: 'нет',
     tags: [],
     plannedFor: null,
     doneAt: null,
+    doneAtTs: null,
     window: null,
     durationMin: null,
     durationActualMin: null,
@@ -101,6 +105,7 @@ describe('вместимость окна', () => {
     await db.days.put({
       onDate,
       profile: 'отпуск',
+      state: 'обычное',
       energyPhysical: null,
       energyMental: null,
       budget: 18,
@@ -139,6 +144,7 @@ describe('вместимость окна', () => {
     const day: Day = {
       onDate: '2026-03-12',
       profile: 'отпуск',
+      state: 'обычное',
       energyPhysical: null,
       energyMental: null,
       budget: 18,
@@ -168,9 +174,11 @@ describe('canPlanOperation — обе проверки: энергия и вре
     const cpId = await newCheckpointId()
     const onDate = '2026-03-14'
 
-    // Окно «обед» — 60 минут, 50 уже точно заняты другой операцией.
+    // Окно «обед» — свободная вместимость 40 минут (задаётся настройкой
+    // окна, не длиной интервала — см. задача 3, п. 4.2), 30 уже точно
+    // заняты другой операцией.
     await createOperation(
-      operationInput(cpId, { code: 'op-busy', plannedFor: onDate, window: 'обед', durationMin: 50 }),
+      operationInput(cpId, { code: 'op-busy', plannedFor: onDate, window: 'обед', durationMin: 30 }),
     )
     const opId = await createOperation(
       operationInput(cpId, { code: 'op-new', energyCost: 1, durationMin: 20 }),
@@ -185,12 +193,13 @@ describe('canPlanOperation — обе проверки: энергия и вре
     const cpId = await newCheckpointId()
     const onDate = '2026-03-17'
 
-    // Профиль «отпуск» — умственный бюджет типа шире (round(5×1.1)=6),
+    // Профиль «отпуск» — умственный бюджет типа шире (round(2×2×1.8×1.0)=7),
     // чтобы пять операций стоимостью 1 не упёрлись в него раньше времени:
     // тест проверяет предупреждение по времени, а не отказ по энергии.
     await db.days.put({
       onDate,
       profile: 'отпуск',
+      state: 'обычное',
       energyPhysical: null,
       energyMental: null,
       budget: 18,
@@ -223,7 +232,9 @@ describe('canPlanOperation — обе проверки: энергия и вре
 
     const day: Day = {
       onDate,
-      profile: 'болезнь',
+      profile: 'буднидома',
+      // «болезнь» — состояние, не профиль (см. Состояние.md).
+      state: 'болезнь',
       energyPhysical: null,
       energyMental: null,
       budget: 4,
@@ -234,7 +245,7 @@ describe('canPlanOperation — обе проверки: энергия и вре
     await db.days.put(day)
 
     // Обе операции без вида «контакт» и без места — тип по умолчанию
-    // умственный. Умственный бюджет «болезнь» = round(5×0.3) = 2,
+    // умственный. Умственный бюджет буднидома×болезнь = round(2×2×1.0×0.4) = 2,
     // op-busy уже занимает его целиком — свободно 0.
     await createOperation(
       operationInput(cpId, {
@@ -252,7 +263,9 @@ describe('canPlanOperation — обе проверки: энергия и вре
     // «Вечер» не заблокирован при болезни и не занят по времени.
     const result = await canPlanOperation(opId, onDate, 'вечер')
     expect(result.ok).toBe(false)
-    expect(result.reason).toMatch(/умственн.*исчерпан/i)
+    // Формулировка задаётся спецификацией (Энергия.md), не подгоняется
+    // под тест: «Тип занят ...» (см. задача 3, п. 0.3).
+    expect(result.reason).toMatch(/умственн.*занят/i)
   })
 })
 
@@ -287,16 +300,20 @@ describe('shouldCheckPlanning — когда проверять при обно�
       contactId: null,
       code: 'op-1',
       title: 'Операция',
-      kind: 'работа',
+      kind: 'действие',
       status: 'не_начата',
       energyCost: 2,
       precision: false,
       effort: false,
       microVersion: null,
       afterId: null,
+      notBeforeMin: null,
+      templateOpId: null,
+      overrideKind: 'нет',
       tags: [],
       plannedFor: '2026-03-20',
       doneAt: null,
+      doneAtTs: null,
       window: 'вечер',
       durationMin: 30,
       durationActualMin: null,
@@ -355,7 +372,8 @@ describe('repo.updateOperation — проверка планирования в�
     const onDate = '2026-03-22'
     await db.days.put({
       onDate,
-      profile: 'будни',
+      profile: 'буднидома',
+      state: 'обычное',
       energyPhysical: null,
       energyMental: null,
       budget: 11,
@@ -364,15 +382,18 @@ describe('repo.updateOperation — проверка планирования в�
       blockedWindows: [],
     })
 
-    const opId = await createOperation(
-      operationInput(cpId, { energyCost: 3, plannedFor: onDate, window: 'вечер', durationMin: 20 }),
+    // Умственный бюджет буднидома×обычное = round(2×2×1×1) = 4. Оба
+    // окна оставлены пустыми (window: null) — createOperation тогда
+    // не запускает checkPlanCapacity вовсе, план может превысить пул
+    // ещё на этапе планирования, не только задним числом.
+    const opId = await createOperation(operationInput(cpId, { energyCost: 3, plannedFor: onDate }))
+    await createOperation(
+      operationInput(cpId, { code: 'op-2', energyCost: 2, plannedFor: onDate }),
     )
 
-    // Бюджет схлопывается не через операцию, а позже — через факторы дня.
-    await db.days.update(onDate, {
-      loadFactors: [{ name: 'обострение', category: 'здоровье', value: 27 }],
-    })
-    expect((await computeDayBudget(onDate)).over).toBe(true)
+    const budget = await computeDayBudget(onDate)
+    const mental = budget.find((t) => t.type === 'умственный')!
+    expect(mental.byGoals).toBeGreaterThan(mental.total)
 
     await expect(updateOperation(opId, { status: 'выполнена' })).resolves.toBeUndefined()
     expect((await getOperation(opId))?.status).toBe('выполнена')
@@ -381,7 +402,8 @@ describe('repo.updateOperation — проверка планирования в�
   it('снятие операции с дня проходит', async () => {
     const cpId = await newCheckpointId()
     const opId = await createOperation(
-      operationInput(cpId, { energyCost: 3, plannedFor: '2026-03-23', window: 'обед', durationMin: 55 }),
+      // «Обед» вмещает 40 минут (см. п. 4.2) — 35 укладываются.
+      operationInput(cpId, { energyCost: 3, plannedFor: '2026-03-23', window: 'обед', durationMin: 35 }),
     )
 
     await expect(updateOperation(opId, { plannedFor: null })).resolves.toBeUndefined()
@@ -393,7 +415,8 @@ describe('repo.updateOperation — проверка планирования в�
     const onDate = '2026-03-24'
     await db.days.put({
       onDate,
-      profile: 'будни', // умственный бюджет типа round(5×0.6) = 3
+      profile: 'буднидома', // умственный бюджет типа round(2×2×1×1) = 4
+      state: 'обычное',
       energyPhysical: null,
       energyMental: null,
       budget: 11,
@@ -403,16 +426,16 @@ describe('repo.updateOperation — проверка планирования в�
     })
 
     // Обе операции без вида «контакт» и без места — тип умственный.
-    // Каждая стоит 1, план типа = 2 из бюджета 3.
+    // Каждая стоит 2, план типа = 4 из бюджета 4 — уже полностью занят.
     const opId = await createOperation(
-      operationInput(cpId, { energyCost: 1, plannedFor: onDate, window: 'вечер', durationMin: 20 }),
+      operationInput(cpId, { energyCost: 2, plannedFor: onDate, window: 'вечер', durationMin: 20 }),
     )
     await createOperation(
-      operationInput(cpId, { code: 'op-2', energyCost: 1, plannedFor: onDate, window: 'обед', durationMin: 10 }),
+      operationInput(cpId, { code: 'op-2', energyCost: 2, plannedFor: onDate, window: 'обед', durationMin: 10 }),
     )
 
-    // Собственный текущий след opId (1) исключается из базы — но даже
-    // без него свободно только 3 − 1(op-2) = 2, а претендует на 3.
+    // Собственный текущий след opId (2) исключается из базы — но даже
+    // без него свободно только 4 − 2(op-2) = 2, а претендует на 3.
     await expect(updateOperation(opId, { energyCost: 3 })).rejects.toThrow()
   })
 
@@ -421,7 +444,8 @@ describe('repo.updateOperation — проверка планирования в�
     const onDate = '2026-03-25'
     await db.days.put({
       onDate,
-      profile: 'болезнь',
+      profile: 'буднидома',
+      state: 'болезнь',
       energyPhysical: null,
       energyMental: null,
       budget: 4,
@@ -443,7 +467,8 @@ describe('repo.updateOperation — проверка планирования в�
     const day2 = '2026-03-28'
     await db.days.put({
       onDate: day2,
-      profile: 'будни',
+      profile: 'буднидома',
+      state: 'обычное',
       energyPhysical: null,
       energyMental: null,
       budget: 11,

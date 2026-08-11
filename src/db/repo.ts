@@ -10,9 +10,9 @@
  * дорожает в нём, не когда освобождает место или снижает нагрузку.
  */
 
-import { db, assertSingleOwner, assertProcStepDuration, assertPrecisionDuration } from './schema'
-import type { Goal, Checkpoint, Operation } from './schema'
-import { canAddGoal, checkPlanCapacity, shouldCheckPlanning } from './computed'
+import { db, LIMITS, assertSingleOwner, assertProcStepDuration, assertPrecisionDuration } from './schema'
+import type { Goal, Checkpoint, Operation, Cycle, CycleOp, CycleInstance, OperationOverride } from './schema'
+import { canAddGoal, checkPlanCapacity, shouldCheckPlanning, daysBetween } from './computed'
 
 /* ────────────────────────────────────────────────────────────
    Цели
@@ -158,17 +158,343 @@ export async function updateOperation(
 ): Promise<void> {
   const existing = await db.operations.get(id)
   if (!existing) throw new Error(`Операция ${id} не найдена`)
-  const merged: Operation = { ...existing, ...changes }
+
+  // Момент завершения нужен автономному интервалу (см. Время.md#
+  // АВТОНОМНЫЙ_ИНТЕРВАЛ) — ставится автоматически при переходе в
+  // «выполнена», сбрасывается при уходе из него. Явно переданный
+  // doneAtTs не перезаписывается.
+  const finalChanges: Partial<Omit<Operation, 'id'>> = { ...changes }
+  if (
+    'status' in finalChanges &&
+    finalChanges.status !== existing.status &&
+    !('doneAtTs' in finalChanges)
+  ) {
+    finalChanges.doneAtTs = finalChanges.status === 'выполнена' ? new Date().toISOString() : null
+  }
+
+  const merged: Operation = { ...existing, ...finalChanges }
   assertSingleOwner(merged)
   assertProcStepDuration(merged)
   assertPrecisionDuration(merged)
-  if (shouldCheckPlanning(existing, changes) && merged.plannedFor !== null && merged.window !== null) {
+  if (
+    shouldCheckPlanning(existing, finalChanges) &&
+    merged.plannedFor !== null &&
+    merged.window !== null
+  ) {
     const check = await checkPlanCapacity(merged, merged.plannedFor, merged.window)
     if (!check.ok) throw new Error(check.reason)
   }
-  await db.operations.update(id, changes)
+  await db.operations.update(id, finalChanges)
 }
 
 export async function deleteOperation(id: string): Promise<void> {
   await db.operations.delete(id)
+}
+
+/* ────────────────────────────────────────────────────────────
+   Циклы: шаблон (Cycle + CycleOp) отдельно от экземпляра дня
+   (CycleInstance). Операции экземпляра — обычные строки operations
+   с cycleDayId = id экземпляра: единый общий владелец, как у
+   checkpointId/procStepId (см. schema.ts#assertSingleOwner, CLAUDE.md).
+   ──────────────────────────────────────────────────────────── */
+
+export type NewCycle = Omit<Cycle, 'id'> & { id?: string }
+
+export async function createCycle(input: NewCycle): Promise<string> {
+  const cycle: Cycle = { ...input, id: input.id ?? crypto.randomUUID() }
+  await db.cycles.add(cycle)
+  return cycle.id
+}
+
+export async function getCycle(id: string): Promise<Cycle | undefined> {
+  return db.cycles.get(id)
+}
+
+export async function listCycles(): Promise<Cycle[]> {
+  return db.cycles.toArray()
+}
+
+export type NewCycleOp = Omit<CycleOp, 'id'> & { id?: string }
+
+export async function createCycleOp(input: NewCycleOp): Promise<string> {
+  const op: CycleOp = { ...input, id: input.id ?? crypto.randomUUID() }
+  await db.cycleOps.add(op)
+  return op.id
+}
+
+export async function listCycleOps(cycleId: string): Promise<CycleOp[]> {
+  return db.cycleOps.where('cycleId').equals(cycleId).sortBy('idx')
+}
+
+/**
+ * 0=воскресенье…6=суббота. Дата здесь календарная, а не моментальная:
+ * никакого объекта Date и никакого часового пояса — только целые числа
+ * из строки 'YYYY-MM-DD' (алгоритм Сакамото). Дата, означающая среду
+ * по месту пользователя, обязана остаться средой независимо от того,
+ * в каком поясе выполняется код (см. задача 3, п. 0.1).
+ */
+function weekdayOf(onDate: string): number {
+  const [y, m, d] = onDate.split('-').map(Number)
+  const t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+  const year = m < 3 ? y - 1 : y
+  return (year + Math.floor(year / 4) - Math.floor(year / 100) + Math.floor(year / 400) + t[m - 1] + d) % 7
+}
+
+/**
+ * Дата последнего выполненного экземпляра цикла — по операциям
+ * (status = 'выполнена'), принадлежащим его экземплярам. Пропущенный
+ * или ещё не сделанный экземпляр не сдвигает отсчёт: пропуск не
+ * создаёт просрочки, отсчёт просто продолжает идти от факта
+ * (см. Циклы.md, задача 3, часть 2).
+ */
+async function lastCompletedDate(cycleId: string): Promise<string | null> {
+  const instances = await db.cycleInstances.where('cycleId').equals(cycleId).toArray()
+  if (!instances.length) return null
+  const instanceIds = instances.map((i) => i.id)
+  const doneOps = await db.operations
+    .where('cycleDayId')
+    .anyOf(instanceIds)
+    .filter((op) => op.status === 'выполнена' && op.plannedFor !== null)
+    .toArray()
+  return doneOps.reduce<string | null>((max, op) => {
+    const at = op.plannedFor as string
+    return !max || at > max ? at : max
+  }, null)
+}
+
+/**
+ * Четыре формы, третьей больше нет только для «N раз в неделю»
+ * (см. Циклы.md#Периодичность, задача 3, п. 0.2). «По случаю» не
+ * порождается по расписанию вовсе — вызывается явным действием
+ * вне ensureInstances, здесь всегда false.
+ */
+async function cycleAppliesToDate(cycle: Cycle, onDate: string): Promise<boolean> {
+  switch (cycle.periodicity.kind) {
+    case 'ежедневно':
+      return true
+    case 'дни_недели':
+      return cycle.periodicity.days.includes(weekdayOf(onDate))
+    case 'по_случаю':
+      return false
+    case 'interval': {
+      const last = await lastCompletedDate(cycle.id)
+      if (!last) return true
+      return daysBetween(last, onDate) >= cycle.periodicity.minDays
+    }
+  }
+}
+
+/**
+ * id = cycleId:onDate, не crypto.randomUUID(): экземпляр на пару
+ * (цикл, дата) должен быть ровно один, и это обязана гарантировать
+ * сама база, а не порядок чтения-затем-записи. Транзакция, которая
+ * сперва проверяет «экземпляра нет» и только потом создаёт его, не
+ * защищает от двух конкурентных вызовов (React StrictMode дважды
+ * монтирует эффект на «Сегодня»; DB ещё открывается/мигрирует и
+ * гонка возможна даже раньше, чем оба вызова успеют попасть в
+ * транзакцию) — оба успевают увидеть «нет» и оба создают дубль,
+ * что и наблюдалось в реальном браузере. Детерминированный
+ * первичный ключ переводит это в constraint на уровне хранилища:
+ * при дублирующей вставке .add() бросает, конкурентный вызов ловит
+ * это и просто использует запись, которую только что создал другой.
+ */
+function cycleInstanceId(cycleId: string, onDate: string): string {
+  return `${cycleId}:${onDate}`
+}
+
+async function ensureInstanceForCycle(cycle: Cycle, onDate: string): Promise<CycleInstance> {
+  const id = cycleInstanceId(cycle.id, onDate)
+  try {
+    return await db.transaction('rw', [db.cycleOps, db.cycleInstances, db.operations], async () => {
+      const instance: CycleInstance = {
+        id,
+        cycleId: cycle.id,
+        onDate,
+        status: 'запланирован',
+        suggestTemplateChange: false,
+      }
+      await db.cycleInstances.add(instance)
+
+      const templateOps = await listCycleOps(cycle.id)
+      for (const tOp of templateOps) {
+        const op: Operation = {
+          id: crypto.randomUUID(),
+          checkpointId: null,
+          cycleDayId: instance.id,
+          procStepId: null,
+          placeId: cycle.placeId,
+          contactId: null,
+          code: tOp.code,
+          title: tOp.title,
+          kind: 'действие',
+          status: 'не_начата',
+          energyCost: tOp.energyCost,
+          precision: false,
+          // Цикл физической активности целиком помечает свои операции
+          // усилием автоматически (см. Энергия.md); вручную снять можно.
+          effort: tOp.effort || cycle.physicalActivity,
+          microVersion: tOp.microVersion,
+          afterId: null,
+          notBeforeMin: null,
+          templateOpId: tOp.id,
+          overrideKind: 'нет',
+          tags: [],
+          plannedFor: onDate,
+          doneAt: null,
+          doneAtTs: null,
+          // Циклы видны на «Сегодня» и занимают окно всегда — tracked
+          // на это больше не влияет (см. задача 3, п. 1.3).
+          window: cycle.window,
+          durationMin: tOp.durationMin,
+          durationActualMin: null,
+        }
+        assertSingleOwner(op)
+        await db.operations.add(op)
+      }
+      return instance
+    })
+  } catch {
+    // Дубликат первичного ключа — конкурентный вызов уже создал этот
+    // экземпляр первым; используем его, не порождая второй набор операций.
+    const existing = await db.cycleInstances.get(id)
+    if (existing) return existing
+    throw new Error(`Не удалось создать и не удалось найти экземпляр цикла ${cycle.id} на ${onDate}`)
+  }
+}
+
+/**
+ * Создаёт экземпляр дня для каждого активного (не на паузе) цикла,
+ * попадающего на дату по периодичности — даже если ни одна операция
+ * не будет выполнена, иначе нечему пропускать (см. Циклы.md#Экземпляр_
+ * создаётся_из_периодичности). Повторный вызов на ту же дату не плодит
+ * дублей и не затирает уже сделанные на сегодня перегрузки — уже
+ * существующий экземпляр просто возвращается как есть.
+ */
+export async function ensureInstances(onDate: string): Promise<CycleInstance[]> {
+  const candidates = (await db.cycles.toArray()).filter((c) => !c.paused)
+  const cycles: Cycle[] = []
+  for (const c of candidates) {
+    if (await cycleAppliesToDate(c, onDate)) cycles.push(c)
+  }
+
+  const result: CycleInstance[] = []
+  for (const cycle of cycles) {
+    result.push(await ensureInstanceForCycle(cycle, onDate))
+  }
+  return result
+}
+
+export async function getCycleInstance(id: string): Promise<CycleInstance | undefined> {
+  return db.cycleInstances.get(id)
+}
+
+export async function listCycleInstances(cycleId: string): Promise<CycleInstance[]> {
+  return db.cycleInstances.where('cycleId').equals(cycleId).sortBy('onDate')
+}
+
+/**
+ * Разовая перегрузка операции экземпляра. Меняет только экземпляр —
+ * шаблон цикла (CycleOp) не трогается ни при каком override
+ * (см. Циклы.md#Разовая_замена: «замена операции в цикле меняет
+ * экземпляр дня, но не шаблон»).
+ */
+export async function overrideInstanceOp(
+  instanceId: string,
+  opId: string,
+  override: OperationOverride,
+  newTitle?: string,
+): Promise<void> {
+  const instance = await db.cycleInstances.get(instanceId)
+  if (!instance) throw new Error(`Экземпляр ${instanceId} не найден`)
+  const op = await db.operations.get(opId)
+  if (!op) throw new Error(`Операция ${opId} не найдена`)
+  if (op.cycleDayId !== instanceId) {
+    throw new Error(`Операция ${opId} не принадлежит экземпляру ${instanceId}`)
+  }
+
+  const changes: Partial<Operation> = { overrideKind: override }
+  if (override === 'замена') {
+    if (!newTitle) throw new Error('Замена требует новое название')
+    changes.title = newTitle
+  } else if (override === 'пропуск') {
+    changes.status = 'пропущена'
+  } else if (override === 'микро') {
+    changes.title = op.microVersion ?? op.title
+  } else {
+    if (op.templateOpId) {
+      const template = await db.cycleOps.get(op.templateOpId)
+      if (template) changes.title = template.title
+    }
+    changes.status = op.status === 'пропущена' ? 'не_начата' : op.status
+  }
+
+  await db.operations.update(opId, changes)
+
+  if (override === 'замена') {
+    await checkReplacementStreak(instance, { ...op, ...changes } as Operation, newTitle!)
+  }
+}
+
+/**
+ * Одна и та же замена (templateOpId + название) три раза подряд —
+ * не разовая подмена, а новая норма. Флаг только показывается в
+ * обзоре, шаблон не меняет (см. Циклы.md).
+ */
+async function checkReplacementStreak(
+  instance: CycleInstance,
+  currentOp: Operation,
+  newTitle: string,
+): Promise<void> {
+  if (!currentOp.templateOpId) return
+
+  const siblings = (await db.cycleInstances.where('cycleId').equals(instance.cycleId).toArray())
+    .filter((i) => i.onDate <= instance.onDate)
+    .sort((a, b) => b.onDate.localeCompare(a.onDate))
+
+  let streak = 0
+  for (const inst of siblings) {
+    const candidate =
+      inst.id === instance.id
+        ? currentOp
+        : await db.operations
+            .where('cycleDayId')
+            .equals(inst.id)
+            .filter((o) => o.templateOpId === currentOp.templateOpId)
+            .first()
+    if (candidate && candidate.overrideKind === 'замена' && candidate.title === newTitle) {
+      streak++
+    } else {
+      break
+    }
+  }
+
+  if (streak >= LIMITS.cycleReplacementsBeforeNorm) {
+    await db.cycleInstances.update(instance.id, { suggestTemplateChange: true })
+  }
+}
+
+/**
+ * Размыкатель цепи: цикл, у которого cycleChainBreakSkips экземпляров
+ * подряд пропущены, ставится на паузу — не удаление, экземпляры
+ * просто перестают порождаться (см. Циклы.md#Отслеживание).
+ */
+export async function markCycleInstanceSkipped(instanceId: string): Promise<void> {
+  const instance = await db.cycleInstances.get(instanceId)
+  if (!instance) throw new Error(`Экземпляр ${instanceId} не найден`)
+  await db.cycleInstances.update(instanceId, { status: 'пропущен' })
+
+  const siblings = (await db.cycleInstances.where('cycleId').equals(instance.cycleId).toArray())
+    .filter((i) => i.onDate <= instance.onDate)
+    .sort((a, b) => b.onDate.localeCompare(a.onDate))
+
+  let streak = 0
+  for (const inst of siblings) {
+    const status = inst.id === instanceId ? 'пропущен' : inst.status
+    if (status === 'пропущен') streak++
+    else break
+  }
+
+  if (streak >= LIMITS.cycleChainBreakSkips) {
+    await db.cycles.update(instance.cycleId, { paused: true })
+  }
 }

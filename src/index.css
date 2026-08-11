@@ -44,7 +44,9 @@ a{color:inherit;text-decoration:none}
 :focus-visible{outline:2px solid var(--brass);outline-offset:2px}
 
 /* ---------- SHELL ---------- */
-.main{max-width:760px;margin:0 auto;padding:26px 20px 60px}
+/* 920, не 760: колонка узкая, форма операции в неё не помещалась и
+   переносилась некрасиво (см. задача 3, п. 5.6). */
+.main{max-width:920px;margin:0 auto;padding:26px 20px 60px}
 
 .top{display:flex;justify-content:space-between;align-items:flex-end;
   gap:20px;padding-bottom:16px;border-bottom:1px solid var(--line);margin-bottom:24px;flex-wrap:wrap}
@@ -96,6 +98,31 @@ a{color:inherit;text-decoration:none}
 .fuel span.o{background:var(--bad);border-color:var(--bad)}
 .bar-t{display:flex;justify-content:space-between;font-family:'IBM Plex Mono',monospace;
   font-size:10.5px;color:var(--dim-2);margin-top:5px}
+
+/* ---------- ТИПОВОЙ БЮДЖЕТ: циклы · цели · свободно ----------
+   Порядок типов фиксирован, счётчик показывает свободное — не занятое.
+   Исчерпанный тип гаснет серым, не краснеет: bad/красный здесь не
+   используется вовсе (см. Энергия.md#Как_бюджет_показывается). */
+.tbar{margin-bottom:14px}
+.tbar:last-child{margin-bottom:0}
+.tbar-h{display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px;margin-bottom:5px}
+.tbar-h .free{font-family:'IBM Plex Mono',monospace;color:var(--chalk)}
+.tbar-h .free.zero{color:var(--dim-2)}
+.tseg{display:flex;gap:2px;height:9px}
+.tseg span{flex:0 0 auto;border-radius:1px}
+.tseg .cy{background:var(--dim-2)}
+.tseg .gl{background:var(--brass)}
+.tseg .fr{background:var(--graphite);border:1px solid var(--line);flex:1 1 auto}
+
+/* ---------- «СЕГОДНЯ»: окна-разделы, строка операции ----------
+   Точка энергии пуста при стоимости 0 (см. задача 3, п. 4.5) —
+   ничего не рисуем, а не рисуем пустой кружок. */
+.win-h{display:flex;justify-content:space-between;align-items:baseline;
+  padding:10px 0 6px;font-family:'Golos Text';font-size:14px;font-weight:600}
+.win-h:not(:first-child){border-top:1px solid var(--line);margin-top:4px}
+.e-dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto}
+.collapse-row{cursor:pointer}
+.collapse-row .car{color:var(--dim-2);font-family:'IBM Plex Mono',monospace}
 
 /* ---------- FORM ---------- */
 .f-l{font-family:'IBM Plex Mono',monospace;font-size:9.5px;letter-spacing:.11em;

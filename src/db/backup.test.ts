@@ -50,16 +50,20 @@ async function populate(): Promise<void> {
     contactId: null,
     code: 'op-1',
     title: 'Позаниматься',
-    kind: 'работа',
+    kind: 'действие',
     status: 'сегодня',
     energyCost: 2,
     precision: false,
     effort: false,
     microVersion: null,
     afterId: null,
+    notBeforeMin: null,
+    templateOpId: null,
+    overrideKind: 'нет',
     tags: ['одна-поездка'],
     plannedFor: '2026-03-10',
     doneAt: null,
+    doneAtTs: null,
     window: null,
     durationMin: null,
     durationActualMin: null,
@@ -67,7 +71,8 @@ async function populate(): Promise<void> {
 
   const day: Day = {
     onDate: '2026-03-10',
-    profile: 'будни',
+    profile: 'буднидома',
+    state: 'обычное',
     energyPhysical: 7,
     energyMental: 6,
     budget: 11,
@@ -106,8 +111,10 @@ describe('backup', () => {
     expect(backup.tables.operations).toHaveLength(1)
     expect(backup.tables.days).toHaveLength(1)
     expect(backup.tables.contacts).toHaveLength(1)
+    expect(backup.tables.cycles).toHaveLength(4)
     // Пустые таблицы тоже присутствуют в бэкапе — просто пустым массивом.
-    expect(backup.tables.cycles).toEqual([])
+    // populate() не вызывает ensureInstances, поэтому экземпляров ещё нет.
+    expect(backup.tables.cycleInstances).toEqual([])
   })
 
   it('круговой прогон: экспорт → очистка → импорт → данные совпадают', async () => {

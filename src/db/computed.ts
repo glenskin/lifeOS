@@ -8,7 +8,8 @@
 
 import { db, LIMITS } from './schema'
 import type {
-  Day,
+  Cycle,
+  CycleInstance,
   EnergyType,
   Goal,
   Influence,
@@ -22,40 +23,28 @@ import type {
 const ENERGY_TYPES: EnergyType[] = ['физический', 'умственный', 'социальный', 'сенсорный']
 
 /* ────────────────────────────────────────────────────────────
-   Бюджет дня
+   Бюджет дня. Циклы вычитаются первыми, цели — из остатка
+   (см. Энергия.md#ЦИКЛЫ_ВЫЧИТАЮТСЯ_ПЕРВЫМИ, Циклы.md#ЦИКЛ_В_БЮДЖЕТЕ).
+   Порядок множителей фиксирован: переносимость → профиль → состояние.
    ──────────────────────────────────────────────────────────── */
-
-const BASE_BUDGET: Record<Day['profile'], number> = {
-  будни: 11,
-  выходные: 16,
-  отпуск: 18,
-  болезнь: 4,
-  дистанция: 5,
-}
 
 export interface EnergyTypeBudget {
   type: EnergyType
-  budget: number
-  planned: number
-  spent: number
+  /** carryOps × 2 × профиль × состояние, округлено; дистанция3 обнуляет социальный. */
+  total: number
+  byCycles: number
+  byGoals: number
+  /** total − byCycles − byGoals, не меньше нуля. */
   free: number
 }
 
-export interface DayBudget {
-  budget: number
-  spent: number
-  planned: number
-  free: number
-  /** true — план превышает бюджет: переносить, а не «постараться успеть». */
-  over: boolean
-  /** Максимальная стоимость операции, которая ещё влезет. */
-  fits: 0 | 1 | 2 | 3
-  /**
-   * Разбивка по четырём типам расхода — не общий котёл, а четыре
-   * отдельных (см. Энергия.md). Исчерпание одного не восполняется
-   * свободным остатком другого.
-   */
-  byType: EnergyTypeBudget[]
+interface EnergyTypeBudgetDetail extends EnergyTypeBudget {
+  /** Названия отслеживаемых циклов, занявших этот тип сегодня — для формулировки отказа. */
+  cycleTitles: string[]
+}
+
+function operationTotalCost(op: Pick<Operation, 'energyCost'>, place: Place | null): number {
+  return op.energyCost + (place?.loadBonus ?? 0)
 }
 
 /**
@@ -80,55 +69,96 @@ export function deriveEnergyType(
  * excludeOperationId — при перепроверке уже запланированной операции
  * (например, при росте её стоимости) её собственная старая запись
  * не должна засчитаться дважды: один раз как «уже стоит», второй —
- * как кандидат с новым значением.
+ * как кандидат с новым значением. Действует только на операции целей:
+ * циклы через эту проверку не идут (см. checkPlanCapacity).
+ *
+ * Не создаёт экземпляры циклов сама — это побочный эффект, ему место
+ * в ensureInstances (repo.ts), а не в вычисляемом поле. Если на дату
+ * экземпляры ещё не сгенерированы, byCycles за неё будет 0 — сначала
+ * вызывается ensureInstances, computeDayBudget только читает.
  */
-export async function computeDayBudget(onDate: string, excludeOperationId?: string): Promise<DayBudget> {
+async function computeDayBudgetDetailed(
+  onDate: string,
+  excludeOperationId?: string,
+): Promise<EnergyTypeBudgetDetail[]> {
   const day = await db.days.get(onDate)
-  const profile = day?.profile ?? 'будни'
+  const profile = day?.profile ?? 'буднидома'
+  const state = day?.state ?? 'обычное'
 
-  const loadPenalty = (day?.loadFactors ?? []).reduce(
-    (sum, f) => sum + Math.floor(f.value / 3),
-    0,
-  )
-  const budget = Math.max(2, BASE_BUDGET[profile] - loadPenalty)
-
-  const ops = (await db.operations.where('plannedFor').equals(onDate).toArray()).filter(
-    (op) => op.id !== excludeOperationId,
-  )
   const places = await db.places.toArray()
   const placeById = new Map(places.map((p) => [p.id, p]))
-  const cost = ops.map((op) => ({
-    op,
-    place: op.placeId ? (placeById.get(op.placeId) ?? null) : null,
-    total: op.energyCost + (op.placeId ? (placeById.get(op.placeId)?.loadBonus ?? 0) : 0),
-  }))
+  const placeOf = (op: Pick<Operation, 'placeId'>) =>
+    op.placeId ? (placeById.get(op.placeId) ?? null) : null
 
-  const planned = cost.reduce((s, c) => s + c.total, 0)
-  const spent = cost
-    .filter((c) => c.op.status === 'выполнена')
-    .reduce((s, c) => s + c.total, 0)
+  // Цели: операции планового дня, не принадлежащие циклу.
+  const goalOps = (await db.operations.where('plannedFor').equals(onDate).toArray()).filter(
+    (op) => op.id !== excludeOperationId && op.cycleDayId === null,
+  )
 
-  const free = budget - planned
-  const fits = free >= 3 ? 3 : free >= 2 ? 2 : free >= 1 ? 1 : 0
+  // Циклы: операции всех экземпляров на эту дату — tracked больше не
+  // решает, участвует ли цикл в бюджете (см. задача 3, п. 1.2): эту
+  // работу теперь делает стоимость операции (у большинства бытовых
+  // циклов — 0). Пропущенная сегодня операция (overrideKind = 'пропуск')
+  // бюджет не занимает — она фактически не идёт (см. Циклы.md#ЦИКЛ_В_БЮДЖЕТЕ).
+  const instances = await db.cycleInstances.where('onDate').equals(onDate).toArray()
+  const cycles = instances.length ? await db.cycles.bulkGet(instances.map((i) => i.cycleId)) : []
+  const cycleById = new Map(cycles.filter((c): c is Cycle => Boolean(c)).map((c) => [c.id, c]))
+  const cycleIdByInstanceId = new Map(instances.map((i) => [i.id, i.cycleId]))
+  const instanceIds = instances.map((i) => i.id)
+  const cycleOps = instanceIds.length
+    ? (await db.operations.where('cycleDayId').anyOf(instanceIds).toArray()).filter(
+        (op) => op.overrideKind !== 'пропуск',
+      )
+    : []
 
-  const multiplier = LIMITS.dayProfileEnergyMultiplier[profile]
-  const byType = ENERGY_TYPES.map((type) => {
-    const typeBudget = Math.round(LIMITS.energyCarry[type] * multiplier)
-    const inType = cost.filter((c) => deriveEnergyType(c.op, c.place) === type)
-    const typePlanned = inType.reduce((s, c) => s + c.total, 0)
-    const typeSpent = inType
-      .filter((c) => c.op.status === 'выполнена')
-      .reduce((s, c) => s + c.total, 0)
-    return {
-      type,
-      budget: typeBudget,
-      planned: typePlanned,
-      spent: typeSpent,
-      free: typeBudget - typePlanned,
+  return ENERGY_TYPES.map((type) => {
+    const rawTotal = Math.round(
+      LIMITS.energyCarryOps[type] *
+        2 *
+        LIMITS.dayProfileEnergyMultiplier[profile] *
+        LIMITS.stateMultiplier[state][type],
+    )
+    // дистанция3: социальный пул = 0 независимо от остальных множителей.
+    const total = profile === 'дистанция3' && type === 'социальный' ? 0 : rawTotal
+
+    const goalsInType = goalOps.filter((op) => deriveEnergyType(op, placeOf(op)) === type)
+    const byGoals = goalsInType.reduce((s, op) => s + operationTotalCost(op, placeOf(op)), 0)
+
+    const cyclesInType = cycleOps.filter((op) => deriveEnergyType(op, placeOf(op)) === type)
+    const byCycles = cyclesInType.reduce((s, op) => s + operationTotalCost(op, placeOf(op)), 0)
+
+    // Виновник — цикл, который реально что-то стоит в этом типе.
+    // Стоимость 0 — норма для большинства бытовых циклов (см. задача 3,
+    // п. 1.1) и не делает их виновниками исчерпания.
+    const costByCycle = new Map<string, number>()
+    for (const op of cyclesInType) {
+      const cycleId = op.cycleDayId ? cycleIdByInstanceId.get(op.cycleDayId) : undefined
+      if (!cycleId) continue
+      costByCycle.set(cycleId, (costByCycle.get(cycleId) ?? 0) + operationTotalCost(op, placeOf(op)))
     }
-  })
+    const cycleTitles = [...costByCycle.entries()]
+      .filter(([, cost]) => cost > 0)
+      .map(([cycleId]) => cycleById.get(cycleId)?.title)
+      .filter((t): t is string => Boolean(t))
 
-  return { budget, spent, planned, free, over: planned > budget, fits, byType }
+    return { type, total, byCycles, byGoals, free: Math.max(0, total - byCycles - byGoals), cycleTitles }
+  })
+}
+
+/**
+ * Разбивка по четырём типам расхода — не общий котёл, а четыре
+ * отдельных (см. Энергия.md). Циклы вычтены первыми, свободное —
+ * то, что осталось для планирования целей.
+ */
+export async function computeDayBudget(onDate: string): Promise<EnergyTypeBudget[]> {
+  const detailed = await computeDayBudgetDetailed(onDate)
+  return detailed.map(({ type, total, byCycles, byGoals, free }) => ({
+    type,
+    total,
+    byCycles,
+    byGoals,
+    free,
+  }))
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -180,7 +210,10 @@ export async function computeWindowCapacity(
       code: w.code,
       title: w.title,
       blocked: blockedWindows.includes(w.code),
-      totalMin: minutesBetween(w.startsAt, w.endsAt),
+      // Свободная вместимость — то, что задал пользователь в настройках
+      // окна, а не длина интервала (см. задача 3, п. 4.2): рабочее окно
+      // длится 600 минут, но занято наймом почти целиком.
+      totalMin: w.capacityMin,
       plannedKnownMin: known.reduce((sum, op) => sum + (op.durationMin ?? 0), 0),
       plannedUnknownMin: unknown.length * LIMITS.defaultDurationMin,
       unestimatedCount: unknown.length,
@@ -210,12 +243,20 @@ export interface PlanCheck {
  * Если у op есть id, он исключается из базовой нагрузки — иначе
  * перепроверка уже запланированной операции считала бы её собственный
  * текущий след в дне дважды (см. computeDayBudget/computeWindowCapacity).
+ *
+ * Операции цикла (cycleDayId ≠ null) через эту проверку не идут вовсе:
+ * цикл не планируется — он идёт, у него якорь и периодичность, это уже
+ * принятое обязательство (см. Циклы.md#ЦИКЛ_В_БЮДЖЕТЕ_И_В_ОКНАХ).
  */
 export async function checkPlanCapacity(
-  op: Pick<Operation, 'energyCost' | 'durationMin' | 'kind' | 'effort' | 'placeId'> & { id?: string },
+  op: Pick<Operation, 'energyCost' | 'durationMin' | 'kind' | 'effort' | 'placeId' | 'cycleDayId'> & {
+    id?: string
+  },
   onDate: string,
   window: WindowCode,
 ): Promise<PlanCheck> {
+  if (op.cycleDayId !== null) return { ok: true }
+
   const capacities = await computeWindowCapacity(onDate, op.id)
   const capacity = capacities.find((c) => c.code === window)
   if (!capacity) throw new Error(`Неизвестное окно ${window}`)
@@ -235,19 +276,12 @@ export async function checkPlanCapacity(
     }
   }
 
-  const budget = await computeDayBudget(onDate, op.id)
+  const budget = await computeDayBudgetDetailed(onDate, op.id)
   const place = op.placeId ? (await db.places.get(op.placeId)) ?? null : null
   const type = deriveEnergyType(op, place)
-  const typeBudget = budget.byType.find((t) => t.type === type)!
+  const typeBudget = budget.find((t) => t.type === type)!
   if (typeBudget.free < op.energyCost) {
-    const others = budget.byType
-      .filter((t) => t.type !== type)
-      .map((t) => `${t.type} ещё на ${t.free}`)
-      .join(', ')
-    return {
-      ok: false,
-      reason: `${capitalize(type)} исчерпан. ${others}`,
-    }
+    return { ok: false, reason: formatBudgetRefusal(type, typeBudget, budget) }
   }
 
   const possibleTotal = knownTotal + capacity.plannedUnknownMin + unknownDuration
@@ -270,6 +304,125 @@ export async function canPlanOperation(
   const op = await db.operations.get(operationId)
   if (!op) throw new Error(`Операция ${operationId} не найдена`)
   return checkPlanCapacity(op, onDate, window)
+}
+
+export interface TodayOperation {
+  operation: Operation
+  source: 'цель' | 'цикл'
+  /** Только у цикла — для свёртки по директиве (см. задача 3, п. 4.4). */
+  cycleDirectiveId: number | null
+  cycleTitle: string | null
+}
+
+/**
+ * Доступна ли операция уже сейчас. С afterId = null — всегда да.
+ * Иначе ждёт, пока предшественница будет выполнена, и — если задан
+ * автономный интервал — пока не пройдёт notBeforeMin минут после её
+ * доменного момента завершения (см. Время.md#АВТОНОМНЫЙ_ИНТЕРВАЛ,
+ * задача 3, часть 3). doneAtTs у предшественницы отсутствует (легаси
+ * или отметка без времени) — интервал не проверяем, чтобы не блокировать
+ * операцию навсегда молча.
+ */
+export function isOperationAvailable(
+  op: Pick<Operation, 'afterId' | 'notBeforeMin'>,
+  predecessor: Pick<Operation, 'status' | 'doneAtTs'> | undefined,
+  now: Date,
+): boolean {
+  if (!op.afterId) return true
+  if (!predecessor || predecessor.status !== 'выполнена') return false
+  if (!op.notBeforeMin || !predecessor.doneAtTs) return true
+  const readyAt = Date.parse(predecessor.doneAtTs) + op.notBeforeMin * 60_000
+  return now.getTime() >= readyAt
+}
+
+/**
+ * Операции дня для экрана «Сегодня» — цели и циклы вперемешку, с
+ * пометкой источника. Видимость больше не зависит от tracked (см.
+ * задача 3, п. 1.2/1.3) — цикл виден всегда. Зависимая операция,
+ * которой ещё рано всплывать (см. isOperationAvailable), в список
+ * не попадает вовсе.
+ */
+export async function listTodayOperations(onDate: string, now: Date = new Date()): Promise<TodayOperation[]> {
+  const ops = await db.operations.where('plannedFor').equals(onDate).toArray()
+  const goalOps = ops.filter((op) => op.cycleDayId === null)
+  const cycleOps = ops.filter((op) => op.cycleDayId !== null)
+
+  let cycleMeta = new Map<string, { directiveId: number; title: string }>()
+  if (cycleOps.length) {
+    const instanceIds = [...new Set(cycleOps.map((op) => op.cycleDayId as string))]
+    const instances = await db.cycleInstances.bulkGet(instanceIds)
+    const cycleIdByInstance = new Map(
+      instances.filter((i): i is CycleInstance => Boolean(i)).map((i) => [i.id, i.cycleId]),
+    )
+    const cycles = await db.cycles.bulkGet([...new Set(cycleIdByInstance.values())])
+    const cycleById = new Map(cycles.filter((c): c is Cycle => Boolean(c)).map((c) => [c.id, c]))
+    cycleMeta = new Map(
+      cycleOps.map((op) => {
+        const cycleId = cycleIdByInstance.get(op.cycleDayId as string)
+        const cycle = cycleId ? cycleById.get(cycleId) : undefined
+        return [op.id, cycle ? { directiveId: cycle.directiveId, title: cycle.title } : { directiveId: -1, title: '' }]
+      }),
+    )
+  }
+
+  const withAfter = [...goalOps, ...cycleOps].filter((op) => op.afterId)
+  const predecessorIds = [...new Set(withAfter.map((op) => op.afterId as string))]
+  const predecessors = predecessorIds.length ? await db.operations.bulkGet(predecessorIds) : []
+  const predecessorById = new Map(
+    predecessors.filter((p): p is Operation => Boolean(p)).map((p) => [p.id, p]),
+  )
+
+  const available = (op: Operation) =>
+    isOperationAvailable(op, op.afterId ? predecessorById.get(op.afterId) : undefined, now)
+
+  const rows: TodayOperation[] = [
+    ...goalOps
+      .filter(available)
+      .map((operation) => ({ operation, source: 'цель' as const, cycleDirectiveId: null, cycleTitle: null })),
+    ...cycleOps.filter(available).map((operation) => {
+      const meta = cycleMeta.get(operation.id)
+      return {
+        operation,
+        source: 'цикл' as const,
+        cycleDirectiveId: meta?.directiveId ?? null,
+        cycleTitle: meta?.title ?? null,
+      }
+    }),
+  ]
+  return rows
+}
+
+/**
+ * Формулировка задаётся спецификацией дословно (см. Энергия.md#Как_
+ * формулируется_отказ): «Физический занят циклом „Фитнес". Свободны
+ * умственный на 1, социальный на 1». Не подгоняется под регулярки
+ * существующих тестов — наоборот (см. задача 3, п. 0.3).
+ */
+function formatBudgetRefusal(
+  type: EnergyType,
+  exhausted: EnergyTypeBudgetDetail,
+  all: EnergyTypeBudgetDetail[],
+): string {
+  const blame = exhausted.cycleTitles.length
+    ? `циклом ${exhausted.cycleTitles.map((t) => `«${t}»`).join(', ')}`
+    : 'операциями целей'
+  const others = all
+    .filter((t) => t.type !== type)
+    .map((t) => `${t.type} на ${t.free}`)
+    .join(', ')
+  return `${capitalize(type)} занят ${blame}. Свободны ${others}`
+}
+
+/**
+ * Строка под шкалой бюджета на «Сегодня»: называет первый исчерпанный
+ * тип, виновника и остатки по другим (см. Энергия.md#Как_формулируется_отказ).
+ * null — сегодня ничего не исчерпано, строку показывать не нужно.
+ */
+export async function describeBudgetRefusal(onDate: string): Promise<string | null> {
+  const detailed = await computeDayBudgetDetailed(onDate)
+  const exhausted = detailed.find((t) => t.total > 0 && t.free === 0)
+  if (!exhausted) return null
+  return formatBudgetRefusal(exhausted.type, exhausted, detailed)
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -307,12 +460,6 @@ function increased(oldVal: number | null, newVal: number | null | undefined): bo
 
 function capitalize(s: string): string {
   return s[0].toUpperCase() + s.slice(1)
-}
-
-function minutesBetween(start: string, end: string): number {
-  const [sh, sm] = start.split(':').map(Number)
-  const [eh, em] = end.split(':').map(Number)
-  return eh * 60 + em - (sh * 60 + sm)
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -514,7 +661,12 @@ const sum = (rows: { amount: number }[]) => rows.reduce((s, r) => s + r.amount, 
    Утилиты
    ──────────────────────────────────────────────────────────── */
 
-function daysBetween(a: string, b: string): number {
+/**
+ * a, b — 'YYYY-MM-DD'. Date.parse на дату без времени по спецификации
+ * парсит её как UTC-полночь: часовой пояс окружения в вычисление
+ * не попадает (см. Циклы.md, задача 3, п. 0.1).
+ */
+export function daysBetween(a: string, b: string): number {
   return Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000)
 }
 
