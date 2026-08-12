@@ -14,7 +14,16 @@
  *     у всех существующих операций.
  *
  * Открывается напрямую через raw Dexie на версии 4 — до того, как базу
- * увидит текущий SusDb, уже задекларировавший version(5) с .upgrade().
+ * увидит текущий SusDb, уже задекларировавший версии вплоть до
+ * актуальной с их .upgrade(). Открытие через db поэтому прогоняет и
+ * все последующие миграции (сейчас — вплоть до v7, задача 6): проверка
+ * settings.energyCarryOps ниже сверяется с итоговой v6-формой (без
+ * ключа 'сенсорный'), а не с промежуточной v5. Вместимость окон
+ * проверяется в итоговой v7-форме: v4→v5 копирует одно старое число во
+ * все пять профилей одинаково — ровно сигнатура артефакта, которую v7
+ * обнуляет (см. migration-v7.test.ts, задача 6, часть 1.3/1.4). Здесь
+ * это наблюдается «из первых рук»: тестовые 25 и 0 не переживают полную
+ * цепочку миграций и превращаются в null.
  * Отдельный файл от миграций v1→v4 по той же причине, что и у них: все
  * они делят одноимённую базу 'sus' через модульный синглтон db.
  */
@@ -120,16 +129,21 @@ describe('миграция v4 → v5', () => {
     expect(window).not.toHaveProperty('blockedByDefault')
     expect(window).not.toHaveProperty('capacityMin')
 
+    // v5 копирует старое единое число (25 у «утро», 0 у «работа») во все
+    // пять профилей одинаково — v7 распознаёт эту однородность как
+    // сигнатуру артефакта миграции и обнуляет её (задача 6, часть 1.3/1.4).
     const profiles: Array<ProfileWindow['profile']> = ['буднидома', 'будниофис', 'выходные', 'отпуск', 'дистанция3']
     for (const profile of profiles) {
       const pw = (await db.profileWindows.get([profile, 'утро'])) as ProfileWindow
-      expect(pw?.capacityMin).toBe(25)
+      expect(pw?.capacityMin).toBeNull()
       const pwWork = (await db.profileWindows.get([profile, 'работа'])) as ProfileWindow
-      expect(pwWork?.capacityMin).toBe(0)
+      expect(pwWork?.capacityMin).toBeNull()
     }
 
     const settings = (await db.settings.get('singleton')) as Settings
-    expect(settings.energyCarryOps).toEqual({ физический: 1, умственный: 2, социальный: 1, сенсорный: 1 })
+    // v5 засевает 'сенсорный', но открытие через актуальный db тут же
+    // прогоняет и v6 — она этот ключ убирает (см. migration-v6.test.ts).
+    expect(settings.energyCarryOps).toEqual({ физический: 1, умственный: 2, социальный: 1 })
 
     const op = (await db.operations.get('op-legacy-v4')) as Operation
     expect(op.title).toBe('Операция версии 4')

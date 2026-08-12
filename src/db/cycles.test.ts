@@ -14,6 +14,8 @@ import { WINDOWS, PROFILE_WINDOWS } from './seed'
 import {
   createCycle,
   createCycleOp,
+  updateCycle,
+  updateCycleOp,
   ensureInstances,
   overrideInstanceOp,
   overrideInstanceFields,
@@ -22,6 +24,7 @@ import {
 } from './repo'
 import { computeDayBudget, computeWindowCapacity, checkPlanCapacity } from './computed'
 import { seed } from './seed'
+import { localToday } from './date'
 
 beforeEach(async () => {
   await Promise.all([
@@ -49,6 +52,8 @@ function cycleInput(overrides: Partial<Cycle> = {}): Omit<Cycle, 'id'> {
     placeId: null,
     physicalActivity: false,
     paused: false,
+    collapseOnToday: false,
+    profiles: [],
     ...overrides,
   }
 }
@@ -63,6 +68,7 @@ function cycleOpInput(cycleId: string, overrides: Partial<Omit<CycleOp, 'id' | '
     microVersion: null,
     durationMin: null,
     idx: 0,
+    window: null,
     ...overrides,
   }
 }
@@ -228,6 +234,7 @@ describe('overrideInstanceOp — разовая замена меняет экз
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
+      windowCapacityOverrides: [],
     }
     await db.days.put(day)
 
@@ -300,15 +307,20 @@ describe('markCycleInstanceSkipped — размыкатель цепи', () => {
     }
   }
 
+  // periodicity «по_случаю» — createCycle всё равно синхронизирует
+  // экземпляр на сегодня (задача 6, часть 1.1), но «по случаю» не
+  // порождается по расписанию (cycleAppliesToDate), поэтому синхронизация
+  // ничего не создаёт и не мешает вручную заведённым инстансам этого
+  // теста, среди дат которых может оказаться реальное «сегодня».
   it('на 13 пропусках подряд пауза не наступает', async () => {
-    const cycleId = await createCycle(cycleInput())
+    const cycleId = await createCycle(cycleInput({ periodicity: { kind: 'по_случаю' } }))
     await skipStreak(cycleId, LIMITS.cycleChainBreakSkips - 1)
     const cycle = await db.cycles.get(cycleId)
     expect(cycle?.paused).toBe(false)
   })
 
   it('на 14 пропусках подряд цикл ставится на паузу', async () => {
-    const cycleId = await createCycle(cycleInput())
+    const cycleId = await createCycle(cycleInput({ periodicity: { kind: 'по_случаю' } }))
     await skipStreak(cycleId, LIMITS.cycleChainBreakSkips)
     const cycle = await db.cycles.get(cycleId)
     expect(cycle?.paused).toBe(true)
@@ -380,6 +392,7 @@ describe('пул по типам: переносимость × профиль �
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
+      windowCapacityOverrides: [],
     }
     await db.days.put(day)
 
@@ -406,6 +419,7 @@ describe('пул по типам: переносимость × профиль �
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
+      windowCapacityOverrides: [],
     }
     await db.days.put(day)
 
@@ -436,7 +450,6 @@ describe('отказ называет виновника', () => {
     expect(result.reason).toMatch(/Фитнес/)
     expect(result.reason).toMatch(/умственн/i)
     expect(result.reason).toMatch(/социальн/i)
-    expect(result.reason).toMatch(/сенсорн/i)
   })
 })
 
@@ -560,5 +573,159 @@ describe('overrideInstanceFields — перегрузка длительност
     const last = (await ensureInstances('2026-08-14'))[0]
     const refreshed = await db.cycleInstances.get(last.id)
     expect(refreshed?.suggestTemplateChange).toBe(false)
+  })
+})
+
+/* ────────────────────────────────────────────────────────────
+   syncCycleInstanceToday — задача 6, часть 1.1: цикл, созданный или
+   изменённый сегодня, порождает (или дополняет) экземпляр на сегодня
+   немедленно, без явного вызова ensureInstances со стороны экрана.
+   ──────────────────────────────────────────────────────────── */
+
+describe('синхронизация экземпляра на сегодня при создании/правке цикла', () => {
+  it('создание ежедневного цикла немедленно даёт экземпляр на сегодня без явного ensureInstances', async () => {
+    const cycleId = await createCycle(cycleInput())
+    await createCycleOp(cycleOpInput(cycleId, { title: 'Разминка' }))
+
+    const instance = await db.cycleInstances.get(`${cycleId}:${localToday()}`)
+    expect(instance).toBeDefined()
+    const ops = await db.operations.where('cycleDayId').equals(instance!.id).toArray()
+    expect(ops).toHaveLength(1)
+    expect(ops[0].title).toBe('Разминка')
+  })
+
+  it('операция, добавленная после того как экземпляр на сегодня уже создан, попадает в этот экземпляр', async () => {
+    const cycleId = await createCycle(cycleInput())
+    // На этом шаге у цикла ещё нет операций — экземпляр создаётся пустым.
+    const instanceId = `${cycleId}:${localToday()}`
+    expect(await db.operations.where('cycleDayId').equals(instanceId).count()).toBe(0)
+
+    await createCycleOp(cycleOpInput(cycleId, { title: 'Стретчинг' }))
+
+    const ops = await db.operations.where('cycleDayId').equals(instanceId).toArray()
+    expect(ops).toHaveLength(1)
+    expect(ops[0].title).toBe('Стретчинг')
+  })
+
+  it('ensureInstances чинит уже существующий пустой экземпляр — тот самый баг, найденный вживую', async () => {
+    // Воспроизводит ровно то, что нашлось в реальном браузере: цикл
+    // создан, операция шаблона добавлена мимо repo.ts (напрямую в базу —
+    // так вела себя старая версия до этой задачи), экземпляр на сегодня
+    // уже существует и пуст. ensureInstances (вызывается на каждом заходе
+    // на «Сегодня») обязана докинуть операцию, а не оставить дыру навсегда.
+    const cycleId = await createCycle(cycleInput())
+    const instanceId = `${cycleId}:${localToday()}`
+    expect(await db.operations.where('cycleDayId').equals(instanceId).count()).toBe(0)
+
+    const templateOpId = crypto.randomUUID()
+    await db.cycleOps.add({
+      id: templateOpId,
+      cycleId,
+      code: 'тA',
+      title: 'Duolingo',
+      energyCost: 1,
+      effort: false,
+      microVersion: null,
+      durationMin: 15,
+      idx: 0,
+      window: null,
+    })
+
+    await ensureInstances(localToday())
+
+    const ops = await db.operations.where('cycleDayId').equals(instanceId).toArray()
+    expect(ops).toHaveLength(1)
+    expect(ops[0].title).toBe('Duolingo')
+  })
+
+  it('уже материализованная операция экземпляра не переписывается правкой шаблона', async () => {
+    const cycleId = await createCycle(cycleInput())
+    const opId = await createCycleOp(cycleOpInput(cycleId, { title: 'Стретчинг' }))
+    const instanceId = `${cycleId}:${localToday()}`
+
+    await updateCycleOp(opId, { title: 'Китайская гимнастика' })
+
+    const [op] = await db.operations.where('cycleDayId').equals(instanceId).toArray()
+    expect(op.title).toBe('Стретчинг')
+  })
+
+  it('цикл с непустым profiles не синхронизируется, если сегодняшний профиль не входит в список', async () => {
+    await db.days.put({
+      onDate: localToday(),
+      profile: 'буднидома',
+      state: 'обычное',
+      energyPhysical: null,
+      energyMental: null,
+      budget: 0,
+      loadFactors: [],
+      focusOperationId: null,
+      blockedWindows: [],
+      windowCapacityOverrides: [],
+    })
+
+    const cycleId = await createCycle(cycleInput({ profiles: ['будниофис'] }))
+    await createCycleOp(cycleOpInput(cycleId))
+
+    expect(await db.cycleInstances.get(`${cycleId}:${localToday()}`)).toBeUndefined()
+  })
+
+  it('цикл с пустым profiles синхронизируется независимо от сегодняшнего профиля', async () => {
+    await db.days.put({
+      onDate: localToday(),
+      profile: 'будниофис',
+      state: 'обычное',
+      energyPhysical: null,
+      energyMental: null,
+      budget: 0,
+      loadFactors: [],
+      focusOperationId: null,
+      blockedWindows: [],
+      windowCapacityOverrides: [],
+    })
+
+    const cycleId = await createCycle(cycleInput({ profiles: [] }))
+    await createCycleOp(cycleOpInput(cycleId))
+
+    expect(await db.cycleInstances.get(`${cycleId}:${localToday()}`)).toBeDefined()
+  })
+})
+
+/* ────────────────────────────────────────────────────────────
+   CycleOp.window — задача 6, часть 5.1: окно операции шаблона
+   побеждает над окном цикла; пусто — наследует окно цикла.
+   ──────────────────────────────────────────────────────────── */
+
+describe('CycleOp.window — окно операции против окна цикла', () => {
+  it('операция с собственным окном попадает в него, а не в окно цикла', async () => {
+    const cycleId = await createCycle(cycleInput({ window: 'вечер' }))
+    await createCycleOp(cycleOpInput(cycleId, { code: 'тA', window: 'утро' }))
+
+    const [instance] = await ensureInstances('2026-09-01')
+    const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
+    expect(op.window).toBe('утро')
+  })
+
+  it('операция без собственного окна наследует окно цикла', async () => {
+    const cycleId = await createCycle(cycleInput({ window: 'вечер' }))
+    await createCycleOp(cycleOpInput(cycleId, { code: 'тB', window: null }))
+
+    const [instance] = await ensureInstances('2026-09-02')
+    const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
+    expect(op.window).toBe('вечер')
+  })
+
+  it('изменение окна цикла не задевает операции, у которых окно задано явно', async () => {
+    const cycleId = await createCycle(cycleInput({ window: 'вечер' }))
+    await createCycleOp(cycleOpInput(cycleId, { code: 'тA', window: 'утро' }))
+    await createCycleOp(cycleOpInput(cycleId, { code: 'тB', window: null }))
+
+    await updateCycle(cycleId, { window: 'поздний_вечер' })
+
+    const [instance] = await ensureInstances('2026-09-03')
+    const ops = await db.operations.where('cycleDayId').equals(instance.id).toArray()
+    const withOwnWindow = ops.find((o) => o.code === 'тA')
+    const inheriting = ops.find((o) => o.code === 'тB')
+    expect(withOwnWindow?.window).toBe('утро')
+    expect(inheriting?.window).toBe('поздний_вечер')
   })
 })

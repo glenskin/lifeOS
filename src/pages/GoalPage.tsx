@@ -14,6 +14,7 @@ import {
   listOperationsByCheckpoint,
 } from '../db/repo'
 import { checkPlanCapacity, cascadeFallsThrough, deriveEnergyType } from '../db/computed'
+import { localToday as today } from '../db/date'
 
 const INFLUENCES: Influence[] = ['улучшение', 'поддержание', 'предотвращение']
 const KINDS: OperationKind[] = ['действие', 'контакт', 'ожидание']
@@ -28,15 +29,7 @@ const COST_LABELS: { cost: EnergyCost; label: string }[] = [
   { cost: 3, label: 'тяжело' },
   { cost: 0, label: 'ноль' },
 ]
-const ENERGY_TYPES: EnergyType[] = ['умственный', 'физический', 'социальный', 'сенсорный']
-
-/** Локальная календарная дата — не toISOString(): та смещается на разницу с UTC (см. задача 3, п. 0.1). */
-const today = () => {
-  const d = new Date()
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return `${d.getFullYear()}-${mm}-${dd}`
-}
+const ENERGY_TYPES: EnergyType[] = ['умственный', 'физический', 'социальный']
 
 /** Чистая арифметика по UTC-компонентам даты — без чтения локального часового пояса (см. п. 0.1). */
 function addDays(dateStr: string, n: number): string {
@@ -288,12 +281,14 @@ function CheckpointsCard({ goalId }: { goalId: string }) {
 function OperationsBlock({ checkpointId }: { checkpointId: string }) {
   const ops = useLiveQuery(() => listOperationsByCheckpoint(checkpointId), [checkpointId])
   const windows = useLiveQuery(() => db.windows.orderBy('idx').toArray(), [])
+  const places = useLiveQuery(() => db.places.toArray(), [])
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState<OperationKind>('действие')
   const [cost, setCost] = useState<EnergyCost>(2)
   const [energyTypeOverride, setEnergyTypeOverride] = useState<EnergyType>('умственный')
   const [plannedFor, setPlannedFor] = useState('')
   const [windowCode, setWindowCode] = useState<WindowCode | ''>('')
+  const [placeId, setPlaceId] = useState('')
   const [durationMin, setDurationMin] = useState('')
   const [precision, setPrecision] = useState(false)
   const [effort, setEffort] = useState(false)
@@ -301,14 +296,17 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
   const [error, setError] = useState<string | null>(null)
   const [warning, setWarning] = useState<string | null>(null)
 
+  // Без выбора места бейджи модификатора (в т.ч. дороги) не появлялись
+  // ни разу — сенсорный больше не тип, а надбавка от factors места
+  // (см. Энергия.md#СЕНСОРНАЯ_НАГРУЗКА, задача 6, часть 3.2).
+  const place = places?.find((p) => p.id === placeId) ?? null
+
   // Каскад упадёт в дефолтное «умственный» — спрашиваем явно, пока
-  // стоимость не ноль (см. задача 4, п. 4.1). Место в этой форме не
-  // выбирается (см. п. 4.3 — известное ограничение), поэтому кандидат
-  // всегда null.
-  const asksType = cascadeFallsThrough({ kind, effort }, null) && cost !== 0
+  // стоимость не ноль (см. задача 4, п. 4.1).
+  const asksType = cascadeFallsThrough({ kind, effort }, place) && cost !== 0
   const resultingType = deriveEnergyType(
     { kind, effort, energyTypeOverride: asksType ? energyTypeOverride : null },
-    null,
+    place,
   )
 
   async function submit(e: FormEvent) {
@@ -339,10 +337,11 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
     }
 
     try {
+      const placeVal = placeId || null
       let warn: string | undefined
       if (plannedVal && windowVal) {
         const check = await checkPlanCapacity(
-          { energyCost: cost, durationMin: durationVal, kind, effort, placeId: null, cycleDayId: null },
+          { energyCost: cost, durationMin: durationVal, kind, effort, placeId: placeVal, cycleDayId: null },
           plannedVal,
           windowVal,
         )
@@ -352,7 +351,7 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
         checkpointId,
         cycleDayId: null,
         procStepId: null,
-        placeId: null,
+        placeId: placeVal,
         contactId: null,
         code: title.trim().slice(0, 2).toUpperCase(),
         title: title.trim(),
@@ -379,6 +378,7 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
       setTitle('')
       setPlannedFor('')
       setWindowCode('')
+      setPlaceId('')
       setDurationMin('')
       setPrecision(false)
       setEffort(false)
@@ -401,6 +401,7 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
               {op.precision && <span className="chip">прецизионная</span>}
               {op.effort && <span className="chip">усилие</span>}
               {op.window && <span className="chip">{op.window}</span>}
+              {op.placeId && <span className="chip">{places?.find((p) => p.id === op.placeId)?.name ?? op.placeId}</span>}
               {op.durationMin !== null && <span>{op.durationMin} мин</span>}
               {op.plannedFor && <span className="chip on">{op.plannedFor}</span>}
             </span>
@@ -517,6 +518,23 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
               value={durationMin}
               onChange={(e) => setDurationMin(e.target.value)}
             />
+          </div>
+          <div>
+            <label className="f-l" htmlFor={`op-place-${checkpointId}`}>
+              Место
+            </label>
+            <select
+              id={`op-place-${checkpointId}`}
+              value={placeId}
+              onChange={(e) => setPlaceId(e.target.value)}
+            >
+              <option value="">не выбрано</option>
+              {places?.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 

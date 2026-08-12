@@ -32,8 +32,10 @@ import type {
   WindowCode,
   EnergyType,
   EnergyCost,
+  TimeSegment,
 } from './schema'
 import { canAddGoal, checkPlanCapacity, shouldCheckPlanning, daysBetween } from './computed'
+import { localToday } from './date'
 
 /* ────────────────────────────────────────────────────────────
    Цели
@@ -174,6 +176,18 @@ export async function listOperationsByPlannedDate(plannedFor: string): Promise<O
   return db.operations.where('plannedFor').equals(plannedFor).toArray()
 }
 
+/**
+ * Операции целей, ещё не поставленные ни на какой день — источник для
+ * пикера «добавить операцию в день» на «Сегодня» в режиме «план»
+ * (см. задача 5, часть 3). Только операции целей: у цикла своя
+ * периодичность, он не встаёт в день выбором пользователя.
+ */
+export async function listUnplannedGoalOperations(): Promise<Operation[]> {
+  return db.operations
+    .filter((op) => op.cycleDayId === null && op.plannedFor === null)
+    .toArray()
+}
+
 export async function updateOperation(
   id: string,
   changes: Partial<Omit<Operation, 'id'>>,
@@ -226,6 +240,7 @@ export type NewCycle = Omit<Cycle, 'id'> & { id?: string }
 export async function createCycle(input: NewCycle): Promise<string> {
   const cycle: Cycle = { ...input, id: input.id ?? crypto.randomUUID() }
   await db.cycles.add(cycle)
+  await syncCycleInstanceToday(cycle.id)
   return cycle.id
 }
 
@@ -242,6 +257,7 @@ export type NewCycleOp = Omit<CycleOp, 'id'> & { id?: string }
 export async function createCycleOp(input: NewCycleOp): Promise<string> {
   const op: CycleOp = { ...input, id: input.id ?? crypto.randomUUID() }
   await db.cycleOps.add(op)
+  await syncCycleInstanceToday(op.cycleId)
   return op.id
 }
 
@@ -308,6 +324,19 @@ async function cycleAppliesToDate(cycle: Cycle, onDate: string): Promise<boolean
 }
 
 /**
+ * Пустой список профилей означает «во всех профилях» — значение по
+ * умолчанию (см. Циклы.md#ЦИКЛ_И_ПРОФИЛЬ_ДНЯ, задача 6, часть 4). Дня
+ * ещё нет — профиль по умолчанию буднидома, тот же дефолт, что и везде
+ * в computed.ts.
+ */
+async function cycleAppliesToProfile(cycle: Cycle, onDate: string): Promise<boolean> {
+  if (cycle.profiles.length === 0) return true
+  const day = await db.days.get(onDate)
+  const profile = day?.profile ?? 'буднидома'
+  return cycle.profiles.includes(profile)
+}
+
+/**
  * id = cycleId:onDate, не crypto.randomUUID(): экземпляр на пару
  * (цикл, дата) должен быть ровно один, и это обязана гарантировать
  * сама база, а не порядок чтения-затем-записи. Транзакция, которая
@@ -325,81 +354,138 @@ function cycleInstanceId(cycleId: string, onDate: string): string {
   return `${cycleId}:${onDate}`
 }
 
-async function ensureInstanceForCycle(cycle: Cycle, onDate: string): Promise<CycleInstance> {
-  const id = cycleInstanceId(cycle.id, onDate)
-  try {
-    return await db.transaction('rw', [db.cycleOps, db.cycleInstances, db.operations], async () => {
-      const instance: CycleInstance = {
-        id,
-        cycleId: cycle.id,
-        onDate,
-        status: 'запланирован',
-        suggestTemplateChange: false,
-      }
-      await db.cycleInstances.add(instance)
+/**
+ * id = instanceId:templateOpId, не crypto.randomUUID(): та же причина,
+ * что и у cycleInstanceId — добавление операций экземпляра происходит
+ * не только внутри одной транзакции первого порождения, но и отдельно,
+ * при докидывании операций, добавленных в шаблон уже после того, как
+ * экземпляр существует (см. addMissingInstanceOps). Детерминированный
+ * ключ делает эту докидку безопасной при конкурентных вызовах: .add()
+ * дублирующего id бросает, конкурентный вызов ловит это и не плодит
+ * вторую операцию под тот же templateOpId.
+ */
+function instanceOperationId(instanceId: string, templateOpId: string): string {
+  return `${instanceId}:${templateOpId}`
+}
 
-      const templateOps = await listCycleOps(cycle.id)
-      for (const tOp of templateOps) {
-        const op: Operation = {
-          id: crypto.randomUUID(),
-          checkpointId: null,
-          cycleDayId: instance.id,
-          procStepId: null,
-          placeId: cycle.placeId,
-          contactId: null,
-          code: tOp.code,
-          title: tOp.title,
-          kind: 'действие',
-          status: 'не_начата',
-          energyCost: tOp.energyCost,
-          precision: false,
-          // Цикл физической активности целиком помечает свои операции
-          // усилием автоматически (см. Энергия.md); вручную снять можно.
-          effort: tOp.effort || cycle.physicalActivity,
-          microVersion: tOp.microVersion,
-          afterId: null,
-          notBeforeMin: null,
-          templateOpId: tOp.id,
-          overrideKind: 'нет',
-          instanceNote: null,
-          energyTypeOverride: null,
-          tags: [],
-          plannedFor: onDate,
-          doneAt: null,
-          doneAtTs: null,
-          // Циклы видны на «Сегодня» и занимают окно всегда — tracked
-          // на это больше не влияет (см. задача 3, п. 1.3).
-          window: cycle.window,
-          durationMin: tOp.durationMin,
-          durationActualMin: null,
-        }
-        assertSingleOwner(op)
-        await db.operations.add(op)
-      }
-      return instance
-    })
-  } catch {
-    // Дубликат первичного ключа — конкурентный вызов уже создал этот
-    // экземпляр первым; используем его, не порождая второй набор операций.
-    const existing = await db.cycleInstances.get(id)
-    if (existing) return existing
-    throw new Error(`Не удалось создать и не удалось найти экземпляр цикла ${cycle.id} на ${onDate}`)
+/**
+ * Строит операцию экземпляра из операции шаблона — общая логика между
+ * первым порождением экземпляра и докидыванием операций, добавленных в
+ * шаблон после того, как экземпляр уже существует (addMissingInstanceOps).
+ */
+function buildInstanceOperation(cycle: Cycle, instanceId: string, onDate: string, tOp: CycleOp): Operation {
+  return {
+    id: instanceOperationId(instanceId, tOp.id),
+    checkpointId: null,
+    cycleDayId: instanceId,
+    procStepId: null,
+    placeId: cycle.placeId,
+    contactId: null,
+    code: tOp.code,
+    title: tOp.title,
+    kind: 'действие',
+    status: 'не_начата',
+    energyCost: tOp.energyCost,
+    precision: false,
+    // Цикл физической активности целиком помечает свои операции
+    // усилием автоматически (см. Энергия.md); вручную снять можно.
+    effort: tOp.effort || cycle.physicalActivity,
+    microVersion: tOp.microVersion,
+    afterId: null,
+    notBeforeMin: null,
+    templateOpId: tOp.id,
+    overrideKind: 'нет',
+    instanceNote: null,
+    energyTypeOverride: null,
+    tags: [],
+    plannedFor: onDate,
+    doneAt: null,
+    doneAtTs: null,
+    // Циклы видны на «Сегодня» и занимают окно всегда — tracked
+    // на это больше не влияет (см. задача 3, п. 1.3). Окно операции
+    // шаблона побеждает над окном цикла (см. задача 6, часть 5.1).
+    window: tOp.window ?? cycle.window,
+    durationMin: tOp.durationMin,
+    durationActualMin: null,
   }
 }
 
 /**
+ * Докидывает операции для тех CycleOp, у которых экземпляр ещё не имеет
+ * соответствующей Operation — не только сразу после создания экземпляра,
+ * но и при каждом обращении к уже существующему: шаблон мог получить
+ * новую операцию уже после того, как экземпляр на эту дату возник (см.
+ * Циклы.md, задача 6, часть 1.1). Не трогает уже материализованные
+ * операции экземпляра — overrideInstanceOp/overrideInstanceFields
+ * остаются единственным способом их поменять (шаблон не диктует
+ * экземпляру задним числом, симметрично тому, что экземпляр не меняет
+ * шаблон). Операционный id детерминирован (instanceOperationId) — при
+ * гонке конкурентных вызовов дублирующая вставка бросает и просто
+ * пропускается, повторно порождённая операция не плодится.
+ */
+async function addMissingInstanceOps(cycle: Cycle, instance: CycleInstance, onDate: string): Promise<void> {
+  const templateOps = await listCycleOps(cycle.id)
+  const existingOps = await db.operations.where('cycleDayId').equals(instance.id).toArray()
+  const coveredTemplateIds = new Set(existingOps.map((op) => op.templateOpId).filter(Boolean))
+
+  for (const tOp of templateOps) {
+    if (coveredTemplateIds.has(tOp.id)) continue
+    const op = buildInstanceOperation(cycle, instance.id, onDate, tOp)
+    assertSingleOwner(op)
+    try {
+      await db.operations.add(op)
+    } catch {
+      // Дубликат первичного ключа — конкурентный вызов уже добавил эту
+      // операцию первым.
+    }
+  }
+}
+
+async function ensureInstanceForCycle(cycle: Cycle, onDate: string): Promise<CycleInstance> {
+  const id = cycleInstanceId(cycle.id, onDate)
+  let instance = await db.cycleInstances.get(id)
+  if (!instance) {
+    const draft: CycleInstance = {
+      id,
+      cycleId: cycle.id,
+      onDate,
+      status: 'запланирован',
+      suggestTemplateChange: false,
+    }
+    try {
+      await db.cycleInstances.add(draft)
+      instance = draft
+    } catch {
+      // Дубликат первичного ключа — конкурентный вызов уже создал этот
+      // экземпляр первым; используем его.
+      instance = await db.cycleInstances.get(id)
+      if (!instance) throw new Error(`Не удалось создать и не удалось найти экземпляр цикла ${cycle.id} на ${onDate}`)
+    }
+  }
+  // Докидывается всегда, не только на свежесозданном экземпляре: чинит
+  // и уже существующие экземпляры, у которых шаблон получил операцию
+  // позже, чем возник экземпляр (та самая история бага 1.1).
+  await addMissingInstanceOps(cycle, instance, onDate)
+  return instance
+}
+
+/**
  * Создаёт экземпляр дня для каждого активного (не на паузе) цикла,
- * попадающего на дату по периодичности — даже если ни одна операция
- * не будет выполнена, иначе нечему пропускать (см. Циклы.md#Экземпляр_
- * создаётся_из_периодичности). Повторный вызов на ту же дату не плодит
- * дублей и не затирает уже сделанные на сегодня перегрузки — уже
- * существующий экземпляр просто возвращается как есть.
+ * попадающего на дату по периодичности и по профилю дня — даже если ни
+ * одна операция не будет выполнена, иначе нечему пропускать (см.
+ * Циклы.md#Экземпляр_создаётся_из_периодичности). Повторный вызов на ту
+ * же дату не плодит дублей и не затирает уже сделанные на сегодня
+ * перегрузки — уже существующий экземпляр просто возвращается как есть,
+ * докинув при этом операции, которых ему не хватает (см.
+ * addMissingInstanceOps).
  */
 export async function ensureInstances(onDate: string): Promise<CycleInstance[]> {
   const candidates = (await db.cycles.toArray()).filter((c) => !c.paused)
   const cycles: Cycle[] = []
   for (const c of candidates) {
-    if (await cycleAppliesToDate(c, onDate)) cycles.push(c)
+    if ((await cycleAppliesToDate(c, onDate)) && (await cycleAppliesToProfile(c, onDate))) {
+      cycles.push(c)
+    }
   }
 
   const result: CycleInstance[] = []
@@ -407,6 +493,26 @@ export async function ensureInstances(onDate: string): Promise<CycleInstance[]> 
     result.push(await ensureInstanceForCycle(cycle, onDate))
   }
   return result
+}
+
+/**
+ * Цикл, созданный или изменённый сегодня, порождает (или дополняет)
+ * экземпляр на сегодня немедленно — не дожидаясь следующего захода на
+ * «Сегодня» (см. Циклы.md, задача 6, часть 1.1: раньше единственным
+ * местом, где вызывался ensureInstances, был useEffect на TodayPage —
+ * запись на RhythmsPage этот путь не задевала). Вызывается из CRUD
+ * цикла и его операций шаблона; безопасна на каждый вызов —
+ * ensureInstanceForCycle идемпотентна и докидывает недостающие операции
+ * при каждом вызове (см. addMissingInstanceOps).
+ */
+export async function syncCycleInstanceToday(cycleId: string): Promise<void> {
+  const cycle = await db.cycles.get(cycleId)
+  if (!cycle || cycle.paused) return
+
+  const onDate = localToday()
+  if (!(await cycleAppliesToDate(cycle, onDate)) || !(await cycleAppliesToProfile(cycle, onDate))) return
+
+  await ensureInstanceForCycle(cycle, onDate)
 }
 
 export async function getCycleInstance(id: string): Promise<CycleInstance | undefined> {
@@ -600,6 +706,7 @@ export async function triggerOccasionInstance(cycleId: string, onDate: string): 
 export async function updateCycle(id: string, changes: Partial<Omit<Cycle, 'id'>>): Promise<void> {
   const count = await db.cycles.update(id, changes)
   if (count === 0) throw new Error(`Цикл ${id} не найден`)
+  await syncCycleInstanceToday(id)
 }
 
 /** Удаляет цикл вместе с шаблонными операциями. Экземпляры и их операции — история, не трогаются. */
@@ -611,12 +718,16 @@ export async function deleteCycle(id: string): Promise<void> {
 }
 
 export async function updateCycleOp(id: string, changes: Partial<Omit<CycleOp, 'id'>>): Promise<void> {
-  const count = await db.cycleOps.update(id, changes)
-  if (count === 0) throw new Error(`Операция шаблона ${id} не найдена`)
+  const existing = await db.cycleOps.get(id)
+  if (!existing) throw new Error(`Операция шаблона ${id} не найдена`)
+  await db.cycleOps.update(id, changes)
+  await syncCycleInstanceToday(existing.cycleId)
 }
 
 export async function deleteCycleOp(id: string): Promise<void> {
+  const existing = await db.cycleOps.get(id)
   await db.cycleOps.delete(id)
+  if (existing) await syncCycleInstanceToday(existing.cycleId)
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -653,6 +764,11 @@ export async function updateWindow(code: WindowCode, changes: Partial<Omit<DayWi
   if (count === 0) throw new Error(`Окно ${code} не найдено`)
 }
 
+/** Ориентировочное время окна — список отрезков, добавить/удалить целиком (см. Время.md, задача 5, п. 1.1/5.4). */
+export async function setWindowSegments(code: WindowCode, segments: TimeSegment[]): Promise<void> {
+  await updateWindow(code, { segments })
+}
+
 /** Удаляет окно вместе с его вместимостью во всех профилях. */
 export async function deleteWindow(code: WindowCode): Promise<void> {
   await db.transaction('rw', db.windows, db.profileWindows, async () => {
@@ -665,13 +781,62 @@ export async function listProfileWindows(profile: DayProfile) {
   return db.profileWindows.where('profile').equals(profile).toArray()
 }
 
-/** capacityMin = 0 равносильно отсутствию записи — окно в этом профиле не показывается (см. п. 1.3, п. 2.3). */
+/**
+ * capacityMin = 0 равносильно отсутствию записи — окно в этом профиле не
+ * показывается (см. п. 1.3, п. 2.3). capacityMin = null — вместимость не
+ * отслеживается вовсе (см. Время.md, задача 5, п. 1.4): «Подъём», «Обед»,
+ * «Дорога» — сколько влезло, столько влезло.
+ */
 export async function setProfileWindowCapacity(
   profile: DayProfile,
   window: WindowCode,
+  capacityMin: number | null,
+): Promise<void> {
+  await db.profileWindows.put({
+    profile,
+    window,
+    capacityMin: capacityMin === null ? null : Math.max(0, capacityMin),
+  })
+}
+
+/* ────────────────────────────────────────────────────────────
+   Перегрузка вместимости окна на сегодня (см. Время.md, задача 5, п.
+   2.7) — тот же принцип, что overrideInstanceOp/overrideInstanceFields
+   у операции экземпляра цикла: меняет день, не профиль.
+   ──────────────────────────────────────────────────────────── */
+
+export async function setDayWindowCapacityOverride(
+  onDate: string,
+  window: WindowCode,
   capacityMin: number,
 ): Promise<void> {
-  await db.profileWindows.put({ profile, window, capacityMin: Math.max(0, capacityMin) })
+  const day = await db.days.get(onDate)
+  const overrides = (day?.windowCapacityOverrides ?? []).filter((o) => o.window !== window)
+  overrides.push({ window, capacityMin: Math.max(0, capacityMin) })
+  if (day) {
+    await db.days.update(onDate, { windowCapacityOverrides: overrides })
+  } else {
+    await db.days.put({
+      onDate,
+      profile: 'буднидома',
+      state: 'обычное',
+      energyPhysical: null,
+      energyMental: null,
+      budget: 0,
+      loadFactors: [],
+      focusOperationId: null,
+      blockedWindows: [],
+      windowCapacityOverrides: overrides,
+    })
+  }
+}
+
+/** Возврат к значению профиля — снимает перегрузку конкретного окна на сегодня, остальные не трогает. */
+export async function clearDayWindowCapacityOverride(onDate: string, window: WindowCode): Promise<void> {
+  const day = await db.days.get(onDate)
+  if (!day) return
+  const overrides = day.windowCapacityOverrides.filter((o) => o.window !== window)
+  await db.days.update(onDate, { windowCapacityOverrides: overrides })
 }
 
 /* ────────────────────────────────────────────────────────────

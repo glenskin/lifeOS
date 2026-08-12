@@ -1,34 +1,36 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { updateOperation, ensureInstances, overrideInstanceOp, overrideInstanceFields } from '../db/repo'
+import {
+  updateOperation,
+  ensureInstances,
+  overrideInstanceOp,
+  overrideInstanceFields,
+  setDayWindowCapacityOverride,
+  clearDayWindowCapacityOverride,
+  listUnplannedGoalOperations,
+} from '../db/repo'
 import {
   computeDayBudget,
   computeWindowCapacity,
   describeBudgetRefusal,
   deriveEnergyType,
+  flattenWindowSegments,
   listTodayOperations,
+  placeFactorBonus,
 } from '../db/computed'
-import type { TodayOperation } from '../db/computed'
+import type { TodayOperation, WindowCapacity } from '../db/computed'
 import { db } from '../db/schema'
-import type { Directive, EnergyCost, EnergyType, Operation, Place, State } from '../db/schema'
-
-/** Локальная календарная дата — не toISOString(): та смещается на разницу с UTC (см. задача 3, п. 0.1). */
-const today = () => {
-  const d = new Date()
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return `${d.getFullYear()}-${mm}-${dd}`
-}
+import type { EnergyCost, EnergyType, Operation, Place, State, WindowCode } from '../db/schema'
+import { localToday as today } from '../db/date'
 
 /** Порядок типов фиксирован — позиция запоминается, полоса читается без подписи (см. Энергия.md). */
-const TYPE_ORDER: EnergyType[] = ['умственный', 'физический', 'социальный', 'сенсорный']
+const TYPE_ORDER: EnergyType[] = ['умственный', 'физический', 'социальный']
 
 const DOT_COLOR: Record<EnergyType, string> = {
   физический: 'var(--ok)',
   умственный: 'var(--brass)',
   социальный: 'var(--warn)',
-  сенсорный: '#7a8fa6',
 }
 
 const STATE_LABEL: Record<State, string> = {
@@ -45,6 +47,8 @@ const COST_LABELS: { cost: EnergyCost; label: string }[] = [
   { cost: 3, label: 'тяжело' },
   { cost: 0, label: 'ноль' },
 ]
+
+type Mode = 'выполнение' | 'план'
 
 function pluralDela(n: number): string {
   const mod10 = n % 10
@@ -63,36 +67,33 @@ function formatWait(min: number): string {
   return `${h} ч ${m} мин`
 }
 
-interface DirectiveGroup {
-  directiveId: number
+interface CycleGroup {
+  cycleId: string
   title: string
   ops: TodayOperation[]
   totalMin: number
 }
 
 /**
- * Операции цели не сворачиваются никогда, независимо от директивы
- * (см. задача 3, п. 4.4). Группа из одной операции не сворачивает —
- * выводится обычной строкой: свёртка ради одной строки добавляет
- * строку вместо того, чтобы убрать (см. задача 4, п. 2.4).
+ * Операции цели не сворачиваются никогда (см. задача 3, п. 4.4). Флаг
+ * свёртки теперь на цикле, не на директиве (задача 5, п. 5.3) — настройка
+ * стояла далеко от места, где виден её эффект. Группа из одной операции
+ * не сворачивает — выводится обычной строкой (см. задача 4, п. 2.4).
  */
-function groupByDirective(rows: TodayOperation[], directiveById: Map<number, Directive>) {
+function groupByCycle(rows: TodayOperation[]) {
   const individual: TodayOperation[] = []
-  const groups = new Map<number, DirectiveGroup>()
+  const groups = new Map<string, CycleGroup>()
   for (const row of rows) {
-    const directive = row.source === 'цикл' && row.cycleDirectiveId !== null
-      ? directiveById.get(row.cycleDirectiveId)
-      : undefined
-    if (directive?.collapseOnToday) {
-      const g = groups.get(directive.id) ?? { directiveId: directive.id, title: directive.name, ops: [], totalMin: 0 }
+    if (row.source === 'цикл' && row.cycleCollapseOnToday && row.cycleId) {
+      const g = groups.get(row.cycleId) ?? { cycleId: row.cycleId, title: row.cycleTitle ?? '', ops: [], totalMin: 0 }
       g.ops.push(row)
       g.totalMin += row.operation.durationMin ?? 0
-      groups.set(directive.id, g)
+      groups.set(row.cycleId, g)
     } else {
       individual.push(row)
     }
   }
-  const realGroups: DirectiveGroup[] = []
+  const realGroups: CycleGroup[] = []
   for (const g of groups.values()) {
     if (g.ops.length === 1) individual.push(g.ops[0])
     else realGroups.push(g)
@@ -102,6 +103,7 @@ function groupByDirective(rows: TodayOperation[], directiveById: Map<number, Dir
 
 export function TodayPage() {
   const date = today()
+  const [mode, setMode] = useState<Mode>('выполнение')
 
   // Экземпляры циклов создаются лениво, при заходе на «Сегодня» —
   // повторный вызов на ту же дату безопасен (см. Циклы.md).
@@ -115,8 +117,6 @@ export function TodayPage() {
   const windows = useLiveQuery(() => computeWindowCapacity(date), [date])
   const todayOps = useLiveQuery(() => listTodayOperations(date), [date])
   const places = useLiveQuery(() => db.places.toArray(), [])
-  const directives = useLiveQuery(() => db.directives.toArray(), [])
-  const directiveById = new Map((directives ?? []).map((d) => [d.id, d]))
   const placeById = new Map((places ?? []).map((p) => [p.id, p]))
 
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
@@ -154,6 +154,7 @@ export function TodayPage() {
         loadFactors: [],
         focusOperationId: null,
         blockedWindows: [],
+        windowCapacityOverrides: [],
       })
     }
   }
@@ -165,13 +166,19 @@ export function TodayPage() {
     opsByWindow.set(key, [...(opsByWindow.get(key) ?? []), row])
   }
   const anytime = opsByWindow.get('') ?? []
+  const visibleWindows = (windows ?? []).filter((w) =>
+    w.totalMin === null
+      ? (opsByWindow.get(w.code)?.length ?? 0) > 0
+      : w.totalMin > 0 || (opsByWindow.get(w.code)?.length ?? 0) > 0,
+  )
+  const windowSlots = flattenWindowSegments(visibleWindows)
 
   function renderRows(rows: TodayOperation[], sectionKey: string) {
-    const { individual, groups } = groupByDirective(rows, directiveById)
+    const { individual, groups } = groupByCycle(rows)
     return (
       <>
         {groups.map((g) => {
-          const key = `${sectionKey}:${g.directiveId}`
+          const key = `${sectionKey}:${g.cycleId}`
           const isOpen = expanded.has(key)
           return (
             <div key={key}>
@@ -188,8 +195,10 @@ export function TodayPage() {
                   placeById={placeById}
                   onToggle={toggleDone}
                   indent
+                  mode={mode}
                   editingId={editingId}
                   setEditingId={setEditingId}
+                  windows={windows ?? []}
                 />
               ))}
             </div>
@@ -201,8 +210,10 @@ export function TodayPage() {
             row={row}
             placeById={placeById}
             onToggle={toggleDone}
+            mode={mode}
             editingId={editingId}
             setEditingId={setEditingId}
+            windows={windows ?? []}
           />
         ))}
       </>
@@ -213,21 +224,36 @@ export function TodayPage() {
     <main className="main">
       <div className="top">
         <div>
-          <div className="eyebrow">Уровень β · выполнение</div>
+          <div className="eyebrow">Уровень β · {mode}</div>
           <h1>Сегодня</h1>
           <div className="sub">{date}</div>
         </div>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {STATES.map((s) => (
-            <button
-              key={s}
-              className={`btn${(day?.state ?? 'обычное') === s ? ' p' : ''}`}
-              style={{ padding: '4px 10px', fontSize: 11.5 }}
-              onClick={() => setState(s)}
-            >
-              {STATE_LABEL[s]}
-            </button>
-          ))}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-end' }}>
+          <div style={{ display: 'flex', gap: 4 }}>
+            {(['выполнение', 'план'] as Mode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`btn${mode === m ? ' p' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 11.5 }}
+                onClick={() => setMode(m)}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {STATES.map((s) => (
+              <button
+                key={s}
+                className={`btn${(day?.state ?? 'обычное') === s ? ' p' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 11.5 }}
+                onClick={() => setState(s)}
+              >
+                {STATE_LABEL[s]}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -263,24 +289,44 @@ export function TodayPage() {
       )}
 
       <div className="card">
-        {windows
-          ?.filter((w) => w.totalMin > 0 || (opsByWindow.get(w.code)?.length ?? 0) > 0)
-          .map((w) => {
-            const free = Math.max(0, w.totalMin - w.plannedKnownMin)
+        {windowSlots.map((slot) => {
+          const w = slot.window
+          const free = w.totalMin === null ? null : Math.max(0, w.totalMin - w.plannedKnownMin)
+
+          if (!slot.isFirst) {
+            const seg = w.segments[slot.segmentIndex]
             return (
-              <div key={w.code}>
-                <div className="win-h">
-                  {w.title}
-                  <span className="r-end mono" style={{ fontSize: 11 }}>
-                    {free} из {w.totalMin} мин свободно
-                    {w.unestimatedCount > 0 && <span className="chip warn">+{w.unestimatedCount} без оценки</span>}
-                    {w.plannedKnownMin > w.totalMin && <span className="chip bad">превышено</span>}
-                  </span>
-                </div>
-                {renderRows(opsByWindow.get(w.code) ?? [], w.code)}
+              <div className="win-h" key={`${w.code}-${slot.segmentIndex}`}>
+                {`${seg.start}–${seg.end} · ${w.title} продолжение`}
+                <span className="r-end mono" style={{ fontSize: 11 }}>
+                  {free !== null && `осталось ${free} мин`}
+                </span>
               </div>
             )
-          })}
+          }
+
+          const first = w.segments[0]
+          return (
+            <div key={w.code}>
+              <div className="win-h">
+                {first ? `${first.start}–${first.end} · ${w.title}` : w.title}
+                <span className="r-end mono" style={{ fontSize: 11 }}>
+                  {free !== null && (
+                    <>
+                      {free} из {w.totalMin} мин свободно
+                      {w.unestimatedCount > 0 && <span className="chip warn">+{w.unestimatedCount} без оценки</span>}
+                      {w.plannedKnownMin > (w.totalMin ?? 0) && <span className="chip bad">превышено</span>}
+                    </>
+                  )}
+                </span>
+              </div>
+              {mode === 'план' && free !== null && (
+                <WindowCapacityOverride key={`${w.code}-${w.overridden}`} w={w} date={date} />
+              )}
+              {renderRows(opsByWindow.get(w.code) ?? [], w.code)}
+            </div>
+          )
+        })}
       </div>
 
       {todayOps && todayOps.length === 0 && (
@@ -288,7 +334,77 @@ export function TodayPage() {
           <div className="empty">На сегодня ничего не запланировано</div>
         </div>
       )}
+
+      {mode === 'план' && <AddOperationPicker date={date} windows={windows ?? []} />}
     </main>
+  )
+}
+
+function WindowCapacityOverride({ w, date }: { w: WindowCapacity; date: string }) {
+  const [value, setValue] = useState(String(w.totalMin ?? 0))
+
+  async function save() {
+    const n = Number(value)
+    if (!Number.isNaN(n) && n !== w.totalMin) await setDayWindowCapacityOverride(date, w.code, Math.max(0, n))
+  }
+
+  return (
+    <div className="row" style={{ padding: '4px 0', fontSize: 12 }}>
+      <span className="r-sub">перегрузить вместимость на сегодня</span>
+      <span className="r-end">
+        {w.overridden && <span className="chip warn">изменено на сегодня</span>}
+        <input
+          type="number"
+          min={0}
+          style={{ width: 70 }}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onBlur={save}
+        />
+        {w.overridden && (
+          <button type="button" className="btn" onClick={() => clearDayWindowCapacityOverride(date, w.code)}>
+            вернуть к профилю
+          </button>
+        )}
+      </span>
+    </div>
+  )
+}
+
+function AddOperationPicker({ date, windows }: { date: string; windows: WindowCapacity[] }) {
+  const unplanned = useLiveQuery(() => listUnplannedGoalOperations(), [date])
+  const [windowByOp, setWindowByOp] = useState<Map<string, WindowCode>>(new Map())
+
+  async function place(op: Operation) {
+    const window = windowByOp.get(op.id) ?? windows[0]?.code ?? null
+    await updateOperation(op.id, { plannedFor: date, window })
+  }
+
+  if (!unplanned || unplanned.length === 0) return null
+
+  return (
+    <div className="card">
+      <div className="card-h">
+        <h3>Добавить операцию в день</h3>
+      </div>
+      {unplanned.map((op) => (
+        <div className="row" key={op.id}>
+          {op.title}
+          <span className="r-end">
+            <select
+              value={windowByOp.get(op.id) ?? ''}
+              onChange={(e) => setWindowByOp((prev) => new Map(prev).set(op.id, e.target.value))}
+            >
+              <option value="">окно…</option>
+              {windows.map((w) => (
+                <option key={w.code} value={w.code}>{w.title}</option>
+              ))}
+            </select>
+            <button type="button" className="btn" onClick={() => place(op)}>на сегодня</button>
+          </span>
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -297,21 +413,27 @@ function OperationRow({
   placeById,
   onToggle,
   indent,
+  mode,
   editingId,
   setEditingId,
+  windows,
 }: {
   row: TodayOperation
   placeById: Map<string, Place>
   onToggle: (op: Operation) => void
   indent?: boolean
+  mode: Mode
   editingId: string | null
   setEditingId: (id: string | null) => void
+  windows: WindowCapacity[]
 }) {
   const op = row.operation
   const place = op.placeId ? (placeById.get(op.placeId) ?? null) : null
   const type = deriveEnergyType(op, place)
   const isEditing = editingId === op.id
   const changedOnToday = row.source === 'цикл' && op.overrideKind !== 'нет'
+  const factorBonus = placeFactorBonus(place)
+  const sourceLabel = row.source === 'цикл' ? (row.cycleTitle ?? 'цикл') : row.goalTitle ? `цель · ${row.goalTitle}` : 'цель'
 
   async function revert() {
     if (!op.cycleDayId) return
@@ -324,7 +446,7 @@ function OperationRow({
       <div className="row" style={indent ? { paddingLeft: 20 } : undefined}>
         <input
           type="checkbox"
-          className="chk"
+          className={`chk${row.source === 'цель' ? ' chk-goal' : ' chk-cycle'}`}
           checked={op.status === 'выполнена'}
           disabled={!row.available}
           onChange={() => onToggle(op)}
@@ -335,16 +457,19 @@ function OperationRow({
           {op.instanceNote && <div className="r-sub">{op.instanceNote}</div>}
         </span>
         <span className="r-end">
+          {factorBonus.parts.map((p, i) => (
+            <span className="chip warn" key={i}>{p.label} +{p.value}</span>
+          ))}
           {changedOnToday && <span className="chip warn">изменено на сегодня</span>}
           {!row.available && (
             <span className="chip">
               {row.availableInMin !== null ? `доступно через ${formatWait(row.availableInMin)}` : 'недоступно'}
             </span>
           )}
-          <span className={`chip${row.source === 'цикл' ? ' on' : ''}`}>{row.source}</span>
+          <span className={`chip${row.source === 'цикл' ? ' on' : ''}`}>{sourceLabel}</span>
           {op.durationMin !== null && <span>{op.durationMin} мин</span>}
           <span>{op.energyCost}</span>
-          {row.source === 'цикл' && (
+          {mode === 'план' && (
             <button
               type="button"
               className="btn"
@@ -356,10 +481,49 @@ function OperationRow({
           )}
         </span>
       </div>
-      {isEditing && (
+      {isEditing && row.source === 'цикл' && (
         <InstanceEditForm op={op} onDone={() => setEditingId(null)} onRevert={changedOnToday ? revert : undefined} />
       )}
+      {isEditing && row.source === 'цель' && (
+        <GoalOpEditForm op={op} windows={windows} onDone={() => setEditingId(null)} />
+      )}
     </div>
+  )
+}
+
+function GoalOpEditForm({ op, windows, onDone }: { op: Operation; windows: WindowCapacity[]; onDone: () => void }) {
+  const [window, setWindow] = useState<WindowCode | ''>(op.window ?? '')
+  const [durationMin, setDurationMin] = useState(op.durationMin === null ? '' : String(op.durationMin))
+
+  async function save(e: FormEvent) {
+    e.preventDefault()
+    await updateOperation(op.id, {
+      window: window || null,
+      durationMin: durationMin === '' ? null : Number(durationMin),
+    })
+    onDone()
+  }
+
+  return (
+    <form
+      onSubmit={save}
+      style={{ padding: '8px 0 10px 20px', borderBottom: '1px solid var(--line)', display: 'flex', gap: 8, alignItems: 'flex-end' }}
+    >
+      <div>
+        <label className="f-l">Окно</label>
+        <select value={window} onChange={(e) => setWindow(e.target.value)}>
+          <option value="">не выбрано</option>
+          {windows.map((w) => (
+            <option key={w.code} value={w.code}>{w.title}</option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label className="f-l">Сколько минут</label>
+        <input type="number" min={0} value={durationMin} onChange={(e) => setDurationMin(e.target.value)} />
+      </div>
+      <button className="btn p" type="submit">Сохранить</button>
+    </form>
   )
 }
 

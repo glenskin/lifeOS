@@ -81,6 +81,7 @@ async function populate(): Promise<void> {
     loadFactors: [{ name: 'очередь', category: 'неопределённость', value: 4 }],
     focusOperationId: null,
     blockedWindows: ['дорога_туда', 'работа', 'дорога_обратно'],
+    windowCapacityOverrides: [],
   }
   await db.days.put(day)
 
@@ -113,7 +114,7 @@ describe('backup', () => {
     expect(backup.tables.operations).toHaveLength(1)
     expect(backup.tables.days).toHaveLength(1)
     expect(backup.tables.contacts).toHaveLength(1)
-    expect(backup.tables.cycles).toHaveLength(4)
+    expect(backup.tables.cycles).toHaveLength(7)
     // Пустые таблицы тоже присутствуют в бэкапе — просто пустым массивом.
     // populate() не вызывает ensureInstances, поэтому экземпляров ещё нет.
     expect(backup.tables.cycleInstances).toEqual([])

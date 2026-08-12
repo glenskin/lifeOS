@@ -1,10 +1,17 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from './schema'
 import type { DirectiveKind } from './schema'
-import { DIRECTIVES, FUNDS, PLACES, seed } from './seed'
+import { DIRECTIVES, FUNDS, PLACES, CYCLES, CYCLE_OPS, seed } from './seed'
+import { placeFactorBonus } from './computed'
 
 beforeEach(async () => {
-  await Promise.all([db.directives.clear(), db.funds.clear(), db.places.clear()])
+  await Promise.all([
+    db.directives.clear(),
+    db.funds.clear(),
+    db.places.clear(),
+    db.cycles.clear(),
+    db.cycleOps.clear(),
+  ])
 })
 
 describe('seed', () => {
@@ -46,18 +53,23 @@ describe('seed', () => {
     const rows = await db.places.toArray()
     expect(rows.length).toBeGreaterThan(0)
 
+    // Нагрузка места считается из factors, не хранится отдельным числом
+    // (см. computed.ts#placeFactorBonus, задача 5, часть 4).
     const office = PLACES.find((p) => p.id === 'офис')
-    expect(office?.loadBonus).toBeGreaterThan(0)
+    expect(placeFactorBonus(office ?? null).total).toBeGreaterThan(0)
 
     const home = PLACES.find((p) => p.id === 'дом')
-    expect(home?.loadBonus).toBe(0)
+    expect(placeFactorBonus(home ?? null).total).toBe(0)
   })
 
   it('место с очередью называется «учреждение», а не «внешняя система»', async () => {
     await seed()
     const institution = PLACES.find((p) => p.id === 'учреждение')
     expect(institution).toBeDefined()
-    expect(institution?.loadBonus).toBe(2)
+    // Три фактора нагрузки (сенсорная перегрузка, социальное напряжение,
+    // неопределённость) → модификатор 3, а не хранимое число 2 из
+    // версии до задачи 5 — см. отчёт по задаче 5, расхождение office/учреждение.
+    expect(placeFactorBonus(institution ?? null).total).toBe(3)
     expect(PLACES.some((p) => p.id === 'внешняя_система')).toBe(false)
   })
 
@@ -70,5 +82,36 @@ describe('seed', () => {
     expect(directives).toHaveLength(DIRECTIVES.length)
     expect(funds).toHaveLength(FUNDS.length)
     expect(places).toHaveLength(PLACES.length)
+  })
+})
+
+/**
+ * Наём и дорога — задача 6, часть 5: наём входит циклом, а не целью и
+ * не директивой (Циклы.md#РАБОТА_ПО_НАЙМУ_—_ЦИКЛ). Два цикла найма
+ * вместо одного (дом/офис отличаются местом), дорога — отдельный цикл
+ * с окном на уровне операций, а не цикла (см. диалог по задаче 6).
+ */
+describe('сид: наём и дорога', () => {
+  it('два цикла найма привязаны к своим профилям и не пересекаются', () => {
+    const home = CYCLES.find((c) => c.id === 'cycle-work-home')
+    const office = CYCLES.find((c) => c.id === 'cycle-work-office')
+    expect(home?.profiles).toEqual(['буднидома'])
+    expect(office?.profiles).toEqual(['будниофис'])
+    expect(office?.placeId).toBe('офис')
+  })
+
+  it('дорога не задаёт окно на цикле — окно раздельно на каждой операции', () => {
+    const commute = CYCLES.find((c) => c.id === 'cycle-commute')
+    expect(commute?.window).toBeNull()
+    expect(commute?.profiles).toEqual(['будниофис'])
+
+    const ops = CYCLE_OPS.filter((op) => op.cycleId === 'cycle-commute')
+    expect(ops).toHaveLength(2)
+    expect(ops.map((op) => op.window).sort()).toEqual(['дорога_обратно', 'дорога_туда'])
+  })
+
+  it('метро — место с сенсорной перегрузкой', () => {
+    const metro = PLACES.find((p) => p.id === 'метро')
+    expect(placeFactorBonus(metro ?? null).total).toBeGreaterThan(0)
   })
 })

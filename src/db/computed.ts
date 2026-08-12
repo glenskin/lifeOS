@@ -8,6 +8,7 @@
 
 import { db, LIMITS } from './schema'
 import type {
+  Checkpoint,
   Cycle,
   CycleInstance,
   EnergyType,
@@ -17,10 +18,11 @@ import type {
   Place,
   Procedure,
   Contact,
+  TimeSegment,
   WindowCode,
 } from './schema'
 
-const ENERGY_TYPES: EnergyType[] = ['физический', 'умственный', 'социальный', 'сенсорный']
+const ENERGY_TYPES: EnergyType[] = ['физический', 'умственный', 'социальный']
 
 /* ────────────────────────────────────────────────────────────
    Бюджет дня. Циклы вычитаются первыми, цели — из остатка
@@ -43,8 +45,33 @@ interface EnergyTypeBudgetDetail extends EnergyTypeBudget {
   cycleTitles: string[]
 }
 
+/**
+ * Модификатор стоимости места (см. Энергия.md#СЕНСОРНАЯ_НАГРУЗКА, задача
+ * 5, часть 4): каждый фактор нагрузки в справочнике места даёт +1 —
+ * список factors единственный источник правды, отдельного числа рядом с
+ * ним больше нет. Разбивка по факторам — для бейджа в строке операции
+ * («сенсорно +1 · социально +1»), не только итоговая сумма.
+ */
+const FACTOR_LABELS: Record<string, string> = {
+  'сенсорная перегрузка': 'сенсорно',
+  'социальное напряжение': 'социально',
+  'переключение контекстов': 'контексты',
+  неопределённость: 'неопределённость',
+}
+
+export interface PlaceFactorBonus {
+  total: number
+  parts: { label: string; value: number }[]
+}
+
+export function placeFactorBonus(place: Place | null): PlaceFactorBonus {
+  const parts = (place?.factors ?? []).map((f) => ({ label: FACTOR_LABELS[f] ?? f, value: 1 }))
+  return { total: parts.reduce((s, p) => s + p.value, 0), parts }
+}
+
+/** Потолок стоимости 3 сохраняется даже с модификатором места (см. Энергия.md, задача 5, п. 4.2). */
 function operationTotalCost(op: Pick<Operation, 'energyCost'>, place: Place | null): number {
-  return op.energyCost + (place?.loadBonus ?? 0)
+  return Math.min(3, op.energyCost + placeFactorBonus(place).total)
 }
 
 /**
@@ -56,12 +83,12 @@ function operationTotalCost(op: Pick<Operation, 'energyCost'>, place: Place | nu
  * energyTypeOverride — последний фолбэк перед дефолтным «умственный»
  * (см. задача 4, часть 4): каскад молчаливо сваливал в умственный всё
  * нераспознанное, включая физически ощутимые дела вроде «приготовить
- * рагу» — а умственный самый дефицитный тип. Приоритет правил 1–5 не
+ * рагу» — а умственный самый дефицитный тип. Приоритет правил не
  * меняется, override работает только когда ни одно из них не сработало.
  *
- * Известное ограничение (не чинится, задача 4, п. 4.3): сенсорный
- * выводится только через место; если места не заполняются, сенсорный
- * не возникает никогда — отдельного признака для него не заводим.
+ * Сенсорная перегрузка больше не тип, а модификатор стоимости места
+ * (см. placeFactorBonus, задача 5, часть 4) — у него не было
+ * собственного источника, он выводился только из места.
  */
 export function deriveEnergyType(
   operation: Pick<Operation, 'kind' | 'effort'> & { energyTypeOverride?: EnergyType | null },
@@ -71,14 +98,13 @@ export function deriveEnergyType(
   if (operation.kind === 'контакт' || place?.factors.includes('социальное напряжение')) {
     return 'социальный'
   }
-  if (place?.factors.includes('сенсорная перегрузка')) return 'сенсорный'
   if (operation.energyTypeOverride) return operation.energyTypeOverride
   return 'умственный'
 }
 
 /**
  * Верно только когда каскад в deriveEnergyType непременно свалится в
- * дефолтное «умственный» — т.е. ни один из первых пяти признаков не
+ * дефолтное «умственный» — т.е. ни один из первых признаков не
  * сработал. Форма операции использует это, чтобы решить, спрашивать
  * ли тип явно (см. задача 4, п. 4.1).
  */
@@ -88,7 +114,6 @@ export function cascadeFallsThrough(
 ): boolean {
   if (operation.effort) return false
   if (operation.kind === 'контакт' || place?.factors.includes('социальное напряжение')) return false
-  if (place?.factors.includes('сенсорная перегрузка')) return false
   return true
 }
 
@@ -217,21 +242,54 @@ export interface WindowCapacity {
    * задача 4, п. 1.2). Ноль — окна в сегодняшнем профиле нет:
    * TodayPage такие не выводит (п. 1.3, п. 2.3), но эта функция
    * отдаёт полный список — фильтрация показа не её забота.
+   *
+   * null — вместимость не отслеживается вовсе: время в окне целиком
+   * твоё, урывать нечего («Подъём», «Обед», «Дорога» — см. Время.md,
+   * задача 5, п. 1.4). Не путать с 0 — 0 всё ещё означает «занято».
    */
-  totalMin: number
+  totalMin: number | null
   /** Сумма durationMin операций, у которых длительность известна. */
   plannedKnownMin: number
   /** Оценка по операциям без durationMin: их количество × LIMITS.defaultDurationMin. */
   plannedUnknownMin: number
   /** Сколько операций в окне не имеют указанной длительности. */
   unestimatedCount: number
+  /** Ориентировочное время — список отрезков окна, проброс из DayWindow (см. Время.md, задача 5, п. 1.1). */
+  segments: TimeSegment[]
+  /** true — вместимость на сегодня перегружена поверх профильной (см. Time.md, задача 5, п. 2.7). */
+  overridden: boolean
+}
+
+export function toMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number)
+  return h * 60 + m
 }
 
 /**
- * Окна для профиля дня — с явной досортировкой по window.idx
- * (см. задача 4, п. 2.1): вместимость приходит из ProfileWindow,
- * чей собственный порядок строк — порядок создания, а не idx, и
- * полагаться на порядок join-таблицы для вывода окон было ошибкой.
+ * Порядок окон на «Сегодня» (см. Время.md, Режим_дня.md, задача 5, п.
+ * 2.6): окна с известным временем сортируются по минутам начала первого
+ * отрезка и идут раньше; окна без времени коллективно уходят в хвост,
+ * упорядоченные между собой по полю idx. Транзитивный компаратор —
+ * важно для стабильной сортировки при смешении timed/untimed окон.
+ */
+function compareWindows(
+  a: { segments: TimeSegment[]; idx: number },
+  b: { segments: TimeSegment[]; idx: number },
+): number {
+  const ta = a.segments[0] ? toMinutes(a.segments[0].start) : null
+  const tb = b.segments[0] ? toMinutes(b.segments[0].start) : null
+  if (ta !== null && tb !== null) return ta - tb
+  if (ta !== null) return -1
+  if (tb !== null) return 1
+  return a.idx - b.idx
+}
+
+/**
+ * Окна для профиля дня, в порядке отображения на «Сегодня»
+ * (см. compareWindows, задача 5, п. 2.6). Вместимость приходит из
+ * ProfileWindow, поверх неё накладывается перегрузка дня —
+ * windowCapacityOverrides (задача 5, п. 2.7): день перекрывает профиль,
+ * профиль не меняется.
  */
 export async function computeWindowCapacity(
   onDate: string,
@@ -242,6 +300,7 @@ export async function computeWindowCapacity(
   const profile = day?.profile ?? 'буднидома'
   const profileWindows = await db.profileWindows.where('profile').equals(profile).toArray()
   const capacityByCode = new Map(profileWindows.map((pw) => [pw.window, pw.capacityMin]))
+  const overrideByCode = new Map((day?.windowCapacityOverrides ?? []).map((o) => [o.window, o.capacityMin]))
 
   const ops = (await db.operations.where('plannedFor').equals(onDate).toArray()).filter(
     (op) => op.id !== excludeOperationId,
@@ -253,17 +312,75 @@ export async function computeWindowCapacity(
       const known = inWindow.filter((op) => op.durationMin !== null)
       const unknown = inWindow.filter((op) => op.durationMin === null)
 
+      const override = overrideByCode.get(w.code)
+      const baseCapacity = capacityByCode.has(w.code) ? capacityByCode.get(w.code)! : 0
+      // Untracked (null) побеждает даже настоящую перегрузку дня — нельзя
+      // перегрузить то, чего не существует (см. Время.md, задача 6, часть
+      // 1.4). Иначе устаревшая запись windowCapacityOverrides, оставшаяся
+      // от времени, когда окно ещё отслеживалось, молча возвращает
+      // вместимость окну вроде «Подъёма», для которого её не бывает
+      // в принципе — ровно симптом «0 из N, ПРЕВЫШЕНО».
+      const totalMin = baseCapacity === null ? null : (override ?? baseCapacity)
+      const overridden = baseCapacity !== null && override !== undefined
+
       return {
         code: w.code,
         title: w.title,
         idx: w.idx,
-        totalMin: capacityByCode.get(w.code) ?? 0,
+        totalMin,
         plannedKnownMin: known.reduce((sum, op) => sum + (op.durationMin ?? 0), 0),
         plannedUnknownMin: unknown.length * LIMITS.defaultDurationMin,
         unestimatedCount: unknown.length,
+        segments: w.segments,
+        overridden,
       }
     })
-    .sort((a, b) => a.idx - b.idx)
+    .sort(compareWindows)
+}
+
+/**
+ * Строка отображения на «Сегодня»: либо основной блок окна (первый
+ * отрезок — с шапкой и операциями), либо чистое продолжение (следующий
+ * отрезок того же окна — только строка «окно продолжение», без операций
+ * и без перегрузки вместимости, см. TodayPage). Окно без отрезков даёт
+ * ровно одну строку-первый-блок.
+ */
+export interface WindowSlot {
+  window: WindowCapacity
+  segmentIndex: number
+  isFirst: boolean
+}
+
+/**
+ * Разворачивает окна в список отрезков-строк и сортирует **каждый
+ * отрезок по его собственному времени начала** — не по времени первого
+ * отрезка окна, которому он принадлежит (см. Время.md, задача 6, часть
+ * 1.2). Раньше продолжение окна рисовалось сразу под основным блоком
+ * того же окна, унаследовав его место в списке: «Рабочее продолжение»
+ * (14:00) оказывалось перед «Обедом» (13:00), хотя должно идти позже.
+ * Отрезки без времени коллективно уходят в хвост по idx окна —
+ * тот же принцип, что в compareWindows, транзитивный компаратор важен
+ * для стабильной сортировки при смешении timed/untimed окон.
+ */
+export function flattenWindowSegments(windows: WindowCapacity[]): WindowSlot[] {
+  const slots: WindowSlot[] = []
+  for (const w of windows) {
+    if (w.segments.length === 0) {
+      slots.push({ window: w, segmentIndex: 0, isFirst: true })
+    } else {
+      w.segments.forEach((_, i) => slots.push({ window: w, segmentIndex: i, isFirst: i === 0 }))
+    }
+  }
+  return slots.sort((a, b) => {
+    const segA = a.window.segments[a.segmentIndex]
+    const segB = b.window.segments[b.segmentIndex]
+    const ta = segA ? toMinutes(segA.start) : null
+    const tb = segB ? toMinutes(segB.start) : null
+    if (ta !== null && tb !== null) return ta - tb
+    if (ta !== null) return -1
+    if (tb !== null) return 1
+    return a.window.idx - b.window.idx
+  })
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -310,14 +427,18 @@ export async function checkPlanCapacity(
     return { ok: false, reason: `Окна «${capacity.title}» нет в сегодняшнем профиле` }
   }
 
+  // Вместимость не отслеживается (п. 1.4) — проверка по минутам не
+  // применима вовсе: время в окне целиком твоё, ничего не переполнить.
+  const tracksCapacity = capacity.totalMin !== null
+
   const knownDuration = op.durationMin ?? 0
   const unknownDuration = op.durationMin === null ? LIMITS.defaultDurationMin : 0
-
   const knownTotal = capacity.plannedKnownMin + knownDuration
-  if (knownTotal > capacity.totalMin) {
+
+  if (tracksCapacity && knownTotal > capacity.totalMin!) {
     return {
       ok: false,
-      reason: `Не хватает ${knownTotal - capacity.totalMin} минут в окне «${capacity.title}»`,
+      reason: `Не хватает ${knownTotal - capacity.totalMin!} минут в окне «${capacity.title}»`,
     }
   }
 
@@ -329,12 +450,14 @@ export async function checkPlanCapacity(
     return { ok: false, reason: formatBudgetRefusal(type, typeBudget, budget) }
   }
 
-  const possibleTotal = knownTotal + capacity.plannedUnknownMin + unknownDuration
-  const unestimated = capacity.unestimatedCount + (op.durationMin === null ? 1 : 0)
-  if (possibleTotal > capacity.totalMin) {
-    return {
-      ok: true,
-      warning: `В окне «${capacity.title}» ${unestimated} операций без оценки длительности — возможно превышение`,
+  if (tracksCapacity) {
+    const possibleTotal = knownTotal + capacity.plannedUnknownMin + unknownDuration
+    const unestimated = capacity.unestimatedCount + (op.durationMin === null ? 1 : 0)
+    if (possibleTotal > capacity.totalMin!) {
+      return {
+        ok: true,
+        warning: `В окне «${capacity.title}» ${unestimated} операций без оценки длительности — возможно превышение`,
+      }
     }
   }
 
@@ -354,9 +477,13 @@ export async function canPlanOperation(
 export interface TodayOperation {
   operation: Operation
   source: 'цель' | 'цикл'
-  /** Только у цикла — для свёртки по директиве (см. задача 3, п. 4.4). */
+  /** Только у цели — для строки «цель · название» (см. задача 5, п. 2.4). */
+  goalTitle: string | null
+  /** Только у цикла — для свёртки (см. задача 5, п. 5.3: флаг переехал с директивы на цикл). */
+  cycleId: string | null
   cycleDirectiveId: number | null
   cycleTitle: string | null
+  cycleCollapseOnToday: boolean
   available: boolean
   /**
    * Минут до доступности — только когда известен точный момент
@@ -420,7 +547,24 @@ export async function listTodayOperations(onDate: string, now: Date = new Date()
   const goalOps = ops.filter((op) => op.cycleDayId === null)
   const cycleOps = ops.filter((op) => op.cycleDayId !== null)
 
-  let cycleMeta = new Map<string, { directiveId: number; title: string }>()
+  let goalTitleByCheckpointId = new Map<string, string>()
+  if (goalOps.length) {
+    const checkpointIds = [...new Set(goalOps.map((op) => op.checkpointId as string))]
+    const checkpoints = await db.checkpoints.bulkGet(checkpointIds)
+    const goalIdByCheckpoint = new Map(
+      checkpoints.filter((c): c is Checkpoint => Boolean(c)).map((c) => [c.id, c.goalId]),
+    )
+    const goals = await db.goals.bulkGet([...new Set(goalIdByCheckpoint.values())])
+    const goalById = new Map(goals.filter((g): g is Goal => Boolean(g)).map((g) => [g.id, g]))
+    goalTitleByCheckpointId = new Map(
+      checkpointIds.map((cpId) => {
+        const goalId = goalIdByCheckpoint.get(cpId)
+        return [cpId, (goalId ? goalById.get(goalId)?.title : undefined) ?? '']
+      }),
+    )
+  }
+
+  let cycleMeta = new Map<string, { cycleId: string; directiveId: number; title: string; collapseOnToday: boolean }>()
   if (cycleOps.length) {
     const instanceIds = [...new Set(cycleOps.map((op) => op.cycleDayId as string))]
     const instances = await db.cycleInstances.bulkGet(instanceIds)
@@ -433,7 +577,12 @@ export async function listTodayOperations(onDate: string, now: Date = new Date()
       cycleOps.map((op) => {
         const cycleId = cycleIdByInstance.get(op.cycleDayId as string)
         const cycle = cycleId ? cycleById.get(cycleId) : undefined
-        return [op.id, cycle ? { directiveId: cycle.directiveId, title: cycle.title } : { directiveId: -1, title: '' }]
+        return [
+          op.id,
+          cycle
+            ? { cycleId: cycle.id, directiveId: cycle.directiveId, title: cycle.title, collapseOnToday: cycle.collapseOnToday }
+            : { cycleId: '', directiveId: -1, title: '', collapseOnToday: false },
+        ]
       }),
     )
   }
@@ -450,8 +599,11 @@ export async function listTodayOperations(onDate: string, now: Date = new Date()
     ...goalOps.map((operation) => ({
       operation,
       source: 'цель' as const,
+      goalTitle: operation.checkpointId ? (goalTitleByCheckpointId.get(operation.checkpointId) ?? null) : null,
+      cycleId: null,
       cycleDirectiveId: null,
       cycleTitle: null,
+      cycleCollapseOnToday: false,
       available: isOperationAvailable(operation, predecessorOf(operation), now),
       availableInMin: minutesUntilAvailable(operation, predecessorOf(operation), now),
     })),
@@ -460,8 +612,11 @@ export async function listTodayOperations(onDate: string, now: Date = new Date()
       return {
         operation,
         source: 'цикл' as const,
+        goalTitle: null,
+        cycleId: meta?.cycleId || null,
         cycleDirectiveId: meta?.directiveId ?? null,
         cycleTitle: meta?.title ?? null,
+        cycleCollapseOnToday: meta?.collapseOnToday ?? false,
         available: isOperationAvailable(operation, predecessorOf(operation), now),
         availableInMin: minutesUntilAvailable(operation, predecessorOf(operation), now),
       }

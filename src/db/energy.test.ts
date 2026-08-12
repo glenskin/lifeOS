@@ -1,9 +1,10 @@
 /**
- * Четыре типа расхода энергии (docs/vault/Энергия.md). Три выводятся из
- * уже заполненных полей — умственный и социальный из операции, сенсорный
- * из места; физический выводить не из чего, поэтому он единственный
- * вводится явно через Operation.effort (см. schema.ts, комментарий
- * у deriveEnergyType).
+ * Три типа расхода энергии (docs/vault/Энергия.md). Умственный и
+ * социальный выводятся из уже заполненных полей операции; физический
+ * выводить не из чего, поэтому он единственный вводится явно через
+ * Operation.effort (см. schema.ts, комментарий у deriveEnergyType).
+ * Сенсорная перегрузка — не тип, а модификатор стоимости места
+ * (см. placeFactorBonus, задача 5, часть 4).
  */
 
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -11,7 +12,7 @@ import { db } from './schema'
 import type { Goal, Checkpoint, Operation, Place } from './schema'
 import { WINDOWS, PROFILE_WINDOWS } from './seed'
 import { createGoal, createCheckpoint, createOperation } from './repo'
-import { deriveEnergyType, canPlanOperation } from './computed'
+import { deriveEnergyType, canPlanOperation, placeFactorBonus } from './computed'
 
 beforeEach(async () => {
   await Promise.all([
@@ -98,8 +99,8 @@ async function newCheckpointId(): Promise<string> {
   return createCheckpoint(checkpointInput(goalId))
 }
 
-const SENSORY_PLACE: Place = { id: 'зал-шумный', name: 'Шумный зал', loadBonus: 1, factors: ['сенсорная перегрузка'] }
-const SOCIAL_PLACE: Place = { id: 'приёмная', name: 'Приёмная', loadBonus: 1, factors: ['социальное напряжение'] }
+const SENSORY_PLACE: Place = { id: 'зал-шумный', name: 'Шумный зал', factors: ['сенсорная перегрузка'] }
+const SOCIAL_PLACE: Place = { id: 'приёмная', name: 'Приёмная', factors: ['социальное напряжение'] }
 
 describe('deriveEnergyType — тип выводится, а не вводится', () => {
   it('операция вида «контакт» даёт социальный', () => {
@@ -112,9 +113,10 @@ describe('deriveEnergyType — тип выводится, а не вводитс
     expect(type).toBe('социальный')
   })
 
-  it('место с сенсорной перегрузкой даёт сенсорный', () => {
+  it('место с сенсорной перегрузкой не даёт отдельного типа — падает в дефолт умственный', () => {
+    // Сенсорная перегрузка — модификатор стоимости, не тип (см. placeFactorBonus).
     const type = deriveEnergyType({ kind: 'действие', effort: false }, SENSORY_PLACE)
-    expect(type).toBe('сенсорный')
+    expect(type).toBe('умственный')
   })
 
   it('прецизионная операция без вида «контакт» и без места — умственный', () => {
@@ -194,6 +196,29 @@ describe('типы не заменяют друг друга', () => {
     expect(result.reason).toMatch(/социальн/i)
     expect(result.reason).toMatch(/физическ/i)
     expect(result.reason).toMatch(/умственн/i)
-    expect(result.reason).toMatch(/сенсорн/i)
+  })
+})
+
+describe('placeFactorBonus — модификатор стоимости места (задача 5, часть 4)', () => {
+  it('каждый фактор в справочнике места даёт +1', () => {
+    const bonus = placeFactorBonus(SENSORY_PLACE)
+    expect(bonus.total).toBe(1)
+    expect(bonus.parts).toEqual([{ label: 'сенсорно', value: 1 }])
+  })
+
+  it('несколько факторов суммируются', () => {
+    const place: Place = {
+      id: 'учреждение-тест',
+      name: 'Учреждение',
+      factors: ['сенсорная перегрузка', 'социальное напряжение', 'неопределённость'],
+    }
+    const bonus = placeFactorBonus(place)
+    expect(bonus.total).toBe(3)
+    expect(bonus.parts.map((p) => p.label)).toEqual(['сенсорно', 'социально', 'неопределённость'])
+  })
+
+  it('место без факторов и отсутствие места — модификатор 0', () => {
+    expect(placeFactorBonus(null).total).toBe(0)
+    expect(placeFactorBonus({ id: 'дом', name: 'Дом', factors: [] }).total).toBe(0)
   })
 })

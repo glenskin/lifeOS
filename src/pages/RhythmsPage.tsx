@@ -11,6 +11,7 @@ import type {
   Directive,
   EnergyCost,
   EnergyType,
+  TimeSegment,
   WindowCode,
 } from '../db/schema'
 import {
@@ -21,25 +22,19 @@ import {
   createWindow,
   updateWindow,
   deleteWindow,
+  setWindowSegments,
   createCycle,
   updateCycle,
   deleteCycle,
   createCycleOp,
   updateCycleOp,
   deleteCycleOp,
-  updateDirective,
   triggerOccasionInstance,
 } from '../db/repo'
 import { getEnergyCarryOps } from '../db/computed'
+import { localToday as today } from '../db/date'
 
-const today = () => {
-  const d = new Date()
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return `${d.getFullYear()}-${mm}-${dd}`
-}
-
-const ENERGY_TYPES: EnergyType[] = ['умственный', 'физический', 'социальный', 'сенсорный']
+const ENERGY_TYPES: EnergyType[] = ['умственный', 'физический', 'социальный']
 const PROFILES: DayProfile[] = ['буднидома', 'будниофис', 'выходные', 'отпуск', 'дистанция3']
 const PROFILE_LABEL: Record<DayProfile, string> = {
   буднидома: 'будни дома',
@@ -56,7 +51,42 @@ const COST_LABELS: { cost: EnergyCost; label: string }[] = [
   { cost: 0, label: 'ноль' },
 ]
 
+type Tab = 'окна' | 'циклы' | 'энергия'
+
+function pluralDela(n: number): string {
+  const mod10 = n % 10
+  const mod100 = n % 100
+  if (mod10 === 1 && mod100 !== 11) return 'дело'
+  if ([2, 3, 4].includes(mod10) && ![12, 13, 14].includes(mod100)) return 'дела'
+  return 'дел'
+}
+
+function pluralEdinits(n: number): string {
+  const mod10 = n % 10
+  const mod100 = n % 100
+  if (mod10 === 1 && mod100 !== 11) return 'единица'
+  if ([2, 3, 4].includes(mod10) && ![12, 13, 14].includes(mod100)) return 'единицы'
+  return 'единиц'
+}
+
+/**
+ * Явная реакция на сохранение (задача 5, п. 5.2): после правки числа и
+ * перехода на другой профиль было непонятно, сохранилось ли — данные
+ * сохранялись (onBlur срабатывает и при клике на другую кнопку), не
+ * хватало только видимой обратной связи.
+ */
+function useSavedFlash(): [boolean, () => void] {
+  const [saved, setSaved] = useState(false)
+  function flash() {
+    setSaved(true)
+    setTimeout(() => setSaved(false), 1500)
+  }
+  return [saved, flash]
+}
+
 export function RhythmsPage() {
+  const [tab, setTab] = useState<Tab>('окна')
+
   return (
     <main className="main">
       <div className="top">
@@ -67,23 +97,38 @@ export function RhythmsPage() {
         </div>
       </div>
 
-      <CarryOpsSection />
-      <ProfilesSection />
-      <WindowsSection />
-      <CyclesSection />
-      <DirectivesSection />
+      <div className="tabs">
+        <button type="button" className={tab === 'окна' ? 'on' : ''} onClick={() => setTab('окна')}>
+          Профили и окна
+        </button>
+        <button type="button" className={tab === 'циклы' ? 'on' : ''} onClick={() => setTab('циклы')}>
+          Циклы
+        </button>
+        <button type="button" className={tab === 'энергия' ? 'on' : ''} onClick={() => setTab('энергия')}>
+          Энергия
+        </button>
+      </div>
+
+      {tab === 'окна' && (
+        <>
+          <ProfilesSection />
+          <WindowsSection />
+        </>
+      )}
+      {tab === 'циклы' && <CyclesSection />}
+      {tab === 'энергия' && <CarryOpsSection />}
     </main>
   )
 }
 
 /* ────────────────────────────────────────────────────────────
-   1.1 Переносимость
+   Энергия — переносимость по типам
    ──────────────────────────────────────────────────────────── */
 
 function CarryOpsSection() {
   const carryOps = useLiveQuery(() => getEnergyCarryOps(), [])
   const [values, setValues] = useState<Record<EnergyType, string> | null>(null)
-  const [saved, setSaved] = useState(false)
+  const [saved, flash] = useSavedFlash()
 
   const current = values ?? (carryOps ? Object.fromEntries(ENERGY_TYPES.map((t) => [t, String(carryOps[t])])) as Record<EnergyType, string> : null)
 
@@ -94,8 +139,7 @@ function CarryOpsSection() {
       ENERGY_TYPES.map((t) => [t, Math.max(0, Number(current[t]) || 0)]),
     ) as Record<EnergyType, number>
     await updateEnergyCarryOps(parsed)
-    setSaved(true)
-    setTimeout(() => setSaved(false), 1500)
+    flash()
   }
 
   return (
@@ -121,6 +165,14 @@ function CarryOpsSection() {
                   value={current[t]}
                   onChange={(e) => setValues({ ...current, [t]: e.target.value })}
                 />
+                {(() => {
+                  const n = Math.max(0, Number(current[t]) || 0)
+                  return (
+                    <div className="r-sub" style={{ marginTop: 4 }}>
+                      {n} {pluralDela(n)} = {n * 2} {pluralEdinits(n * 2)} бюджета
+                    </div>
+                  )
+                })()}
               </div>
             ))}
           </div>
@@ -135,7 +187,7 @@ function CarryOpsSection() {
 }
 
 /* ────────────────────────────────────────────────────────────
-   1.2 Профили дня
+   Профили дня
    ──────────────────────────────────────────────────────────── */
 
 function ProfilesSection() {
@@ -157,6 +209,7 @@ function ProfilesSection() {
         loadFactors: [],
         focusOperationId: null,
         blockedWindows: [],
+        windowCapacityOverrides: [],
       })
     }
   }
@@ -196,6 +249,8 @@ function ProfileWindowsEditor({ profile }: { profile: DayProfile }) {
   const capacities = useLiveQuery(() => listProfileWindows(profile), [profile])
   const capacityByCode = new Map((capacities ?? []).map((c) => [c.window, c.capacityMin]))
   const [drafts, setDrafts] = useState<Map<string, string>>(new Map())
+  const [saved, flash] = useSavedFlash()
+  const [savedCode, setSavedCode] = useState<string | null>(null)
 
   async function save(code: WindowCode, value: string) {
     await setProfileWindowCapacity(profile, code, Math.max(0, Number(value) || 0))
@@ -204,25 +259,52 @@ function ProfileWindowsEditor({ profile }: { profile: DayProfile }) {
       next.delete(code)
       return next
     })
+    setSavedCode(code)
+    flash()
+  }
+
+  async function toggleUnlimited(code: WindowCode, unlimited: boolean) {
+    await setProfileWindowCapacity(profile, code, unlimited ? null : 0)
+    setSavedCode(code)
+    flash()
   }
 
   return (
     <div style={{ paddingLeft: 20, margin: '4px 0 12px' }}>
       {windows?.map((w) => {
-        const value = drafts.get(w.code) ?? String(capacityByCode.get(w.code) ?? 0)
+        // capacityByCode.get может законно вернуть null («без ограничения»,
+        // см. задача 5, п. 1.4) — ?? 0 схлопнул бы его в «занято», поэтому
+        // сперва проверяем has(), не подставляя дефолт раньше времени.
+        const raw = capacityByCode.has(w.code) ? capacityByCode.get(w.code) : 0
+        const unlimited = raw === null
+        const capacity = unlimited ? 0 : (raw ?? 0)
+        const value = drafts.get(w.code) ?? String(capacity)
         return (
           <div className="row" key={w.code} style={{ padding: '4px 0' }}>
             {w.title}
             <span className="r-end">
-              <input
-                type="number"
-                min={0}
-                style={{ width: 80 }}
-                value={value}
-                onChange={(e) => setDrafts((prev) => new Map(prev).set(w.code, e.target.value))}
-                onBlur={(e) => save(w.code, e.target.value)}
-              />
-              <span className="mono" style={{ fontSize: 11 }}>мин</span>
+              {saved && savedCode === w.code && <span className="chip ok">сохранено</span>}
+              <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <input
+                  type="checkbox"
+                  checked={unlimited}
+                  onChange={(e) => toggleUnlimited(w.code, e.target.checked)}
+                />
+                <span className="mono" style={{ fontSize: 11 }}>без ограничения</span>
+              </label>
+              {!unlimited && (
+                <>
+                  <input
+                    type="number"
+                    min={0}
+                    style={{ width: 80 }}
+                    value={value}
+                    onChange={(e) => setDrafts((prev) => new Map(prev).set(w.code, e.target.value))}
+                    onBlur={(e) => save(w.code, e.target.value)}
+                  />
+                  <span className="mono" style={{ fontSize: 11 }}>мин</span>
+                </>
+              )}
             </span>
           </div>
         )
@@ -232,7 +314,8 @@ function ProfileWindowsEditor({ profile }: { profile: DayProfile }) {
 }
 
 /* ────────────────────────────────────────────────────────────
-   1.3 Окна — CRUD. Единственное, что окно обещает, — порядок (idx).
+   Окна — CRUD и ориентировочное время (список отрезков, задача 5, п.
+   5.4). Единственное, что окно обещает всегда, — порядок (idx).
    ──────────────────────────────────────────────────────────── */
 
 function WindowsSection() {
@@ -247,7 +330,12 @@ function WindowsSection() {
     if (!code.trim() || !title.trim()) return
     setError(null)
     try {
-      await createWindow({ code: code.trim(), title: title.trim(), idx: idx ? Number(idx) : (windows?.length ?? 0) })
+      await createWindow({
+        code: code.trim(),
+        title: title.trim(),
+        idx: idx ? Number(idx) : (windows?.length ?? 0),
+        segments: [],
+      })
       setCode('')
       setTitle('')
       setIdx('')
@@ -292,41 +380,97 @@ function WindowsSection() {
 function WindowRow({ window: w }: { window: DayWindow }) {
   const [title, setTitle] = useState(w.title)
   const [idx, setIdx] = useState(String(w.idx))
+  const [saved, flash] = useSavedFlash()
 
   async function saveTitle() {
-    if (title !== w.title) await updateWindow(w.code, { title })
+    if (title !== w.title) {
+      await updateWindow(w.code, { title })
+      flash()
+    }
   }
   async function saveIdx() {
     const n = Number(idx)
-    if (!Number.isNaN(n) && n !== w.idx) await updateWindow(w.code, { idx: n })
+    if (!Number.isNaN(n) && n !== w.idx) {
+      await updateWindow(w.code, { idx: n })
+      flash()
+    }
   }
 
   return (
-    <div className="row">
-      <input
-        type="text"
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        onBlur={saveTitle}
-        style={{ maxWidth: 200 }}
-      />
-      <span className="r-end">
-        <span className="mono" style={{ fontSize: 11, color: 'var(--dim-2)' }}>порядок</span>
+    <div>
+      <div className="row">
         <input
-          type="number"
-          value={idx}
-          onChange={(e) => setIdx(e.target.value)}
-          onBlur={saveIdx}
-          style={{ width: 60 }}
+          type="text"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={saveTitle}
+          style={{ maxWidth: 200 }}
         />
-        <button className="btn" type="button" onClick={() => deleteWindow(w.code)}>удалить</button>
-      </span>
+        <span className="r-end">
+          {saved && <span className="chip ok">сохранено</span>}
+          <span className="mono" style={{ fontSize: 11, color: 'var(--dim-2)' }}>порядок</span>
+          <input
+            type="number"
+            value={idx}
+            onChange={(e) => setIdx(e.target.value)}
+            onBlur={saveIdx}
+            style={{ width: 60 }}
+          />
+          <button className="btn" type="button" onClick={() => deleteWindow(w.code)}>удалить</button>
+        </span>
+      </div>
+      <SegmentsEditor window={w} onSaved={flash} />
+    </div>
+  )
+}
+
+/**
+ * Ориентировочное время окна — список отрезков (см. Время.md, задача 5,
+ * п. 1.1): окно может прерываться, отрезков сколько нужно. Справочное —
+ * не валидирует, не двигает операции (п. 1.2).
+ */
+function SegmentsEditor({ window: w, onSaved }: { window: DayWindow; onSaved: () => void }) {
+  const [segments, setSegments] = useState<TimeSegment[]>(w.segments)
+
+  async function persist(next: TimeSegment[]) {
+    setSegments(next)
+    await setWindowSegments(w.code, next)
+    onSaved()
+  }
+
+  function addSegment() {
+    void persist([...segments, { start: '09:00', end: '10:00' }])
+  }
+  function removeSegment(i: number) {
+    void persist(segments.filter((_, idx) => idx !== i))
+  }
+  function editSegment(i: number, field: 'start' | 'end', value: string) {
+    void persist(segments.map((s, idx) => (idx === i ? { ...s, [field]: value } : s)))
+  }
+
+  return (
+    <div style={{ paddingLeft: 20, margin: '2px 0 10px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <span className="f-l">Ориентировочное время</span>
+      {segments.length === 0 && <div className="r-sub">не задано</div>}
+      {segments.map((s, i) => (
+        <div key={i} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <input type="time" value={s.start} onChange={(e) => editSegment(i, 'start', e.target.value)} style={{ width: 110 }} />
+          <span className="r-sub">–</span>
+          <input type="time" value={s.end} onChange={(e) => editSegment(i, 'end', e.target.value)} style={{ width: 110 }} />
+          <button type="button" className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => removeSegment(i)}>
+            удалить
+          </button>
+        </div>
+      ))}
+      <button type="button" className="btn" style={{ alignSelf: 'flex-start', padding: '3px 10px', fontSize: 11 }} onClick={addSegment}>
+        + отрезок
+      </button>
     </div>
   )
 }
 
 /* ────────────────────────────────────────────────────────────
-   1.4 Циклы
+   Циклы
    ──────────────────────────────────────────────────────────── */
 
 function CyclesSection() {
@@ -370,6 +514,8 @@ function NewCycleForm({ directives, onDone }: { directives: Directive[]; onDone:
       placeId: null,
       physicalActivity: false,
       paused: false,
+      collapseOnToday: false,
+      profiles: [],
     })
     setTitle('')
     onDone()
@@ -425,12 +571,16 @@ function CycleEditor({ cycle, directives }: { cycle: Cycle; directives: Directiv
     await patch({ periodicity: { kind: 'дни_недели', days } })
   }
 
+  const collapsePreviewCount = ops?.length ?? 0
+  const collapsePreviewMin = (ops ?? []).reduce((s, op) => s + (op.durationMin ?? 0), 0)
+
   return (
     <div>
       <div className="row collapse-row" onClick={() => setOpen((v) => !v)}>
         {cycle.title}
         <span className="r-end">
           {cycle.paused && <span className="chip warn">на паузе</span>}
+          {ops && ops.length === 0 && <span className="chip warn">без операций</span>}
           <span className="chip">{directives.find((d) => d.id === cycle.directiveId)?.name ?? '—'}</span>
           <span className="car">{open ? '▾' : '▸'}</span>
         </span>
@@ -460,6 +610,33 @@ function CycleEditor({ cycle, directives }: { cycle: Cycle; directives: Directiv
                   <option key={w.code} value={w.code}>{w.title}</option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          <div className="field">
+            <span className="f-l">Профили</span>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {PROFILES.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className={`btn${cycle.profiles.includes(p) ? ' p' : ''}`}
+                  onClick={() =>
+                    patch({
+                      profiles: cycle.profiles.includes(p)
+                        ? cycle.profiles.filter((x) => x !== p)
+                        : [...cycle.profiles, p],
+                    })
+                  }
+                >
+                  {PROFILE_LABEL[p]}
+                </button>
+              ))}
+            </div>
+            <div className="r-sub" style={{ marginTop: 4 }}>
+              {cycle.profiles.length === 0
+                ? 'во всех профилях'
+                : `только в профилях: ${cycle.profiles.map((p) => PROFILE_LABEL[p]).join(', ')}`}
             </div>
           </div>
 
@@ -521,7 +698,7 @@ function CycleEditor({ cycle, directives }: { cycle: Cycle; directives: Directiv
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: 16 }}>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               <input type="checkbox" checked={cycle.tracked} onChange={(e) => patch({ tracked: e.target.checked })} />
               отслеживание (баллы)
@@ -542,15 +719,40 @@ function CycleEditor({ cycle, directives }: { cycle: Cycle; directives: Directiv
           </div>
 
           <div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <input
+                type="checkbox"
+                checked={cycle.collapseOnToday}
+                onChange={(e) => patch({ collapseOnToday: e.target.checked })}
+              />
+              фоновое дело
+            </label>
+            {cycle.collapseOnToday && collapsePreviewCount > 0 && (
+              <div className="r-sub" style={{ marginTop: 4 }}>
+                свернётся в «{cycle.title} · {collapsePreviewCount} {collapsePreviewCount === 1 ? 'дело' : 'дел'} · {collapsePreviewMin} мин»
+              </div>
+            )}
+          </div>
+
+          <div>
             <div className="card-h" style={{ marginBottom: 6 }}>
               <h3>Операции</h3>
             </div>
             {ops && ops.length > 0 ? (
-              ops.map((op) => <CycleOpRow key={op.id} op={op} />)
+              ops.map((op) => (
+                <CycleOpRow key={op.id} op={op} windows={windows ?? []} cycleWindow={cycle.window} />
+              ))
             ) : (
-              <div className="empty" style={{ padding: '6px 0' }}>Операций нет</div>
+              <div className="empty" style={{ padding: '6px 0' }}>
+                Операций нет — цикл никогда не покажет ничего на «Сегодня», пока не появится хотя бы одна
+              </div>
             )}
-            <NewCycleOpForm cycleId={cycle.id} nextIdx={ops?.length ?? 0} />
+            <NewCycleOpForm
+              cycleId={cycle.id}
+              nextIdx={ops?.length ?? 0}
+              windows={windows ?? []}
+              cycleWindow={cycle.window}
+            />
           </div>
 
           <button
@@ -567,22 +769,49 @@ function CycleEditor({ cycle, directives }: { cycle: Cycle; directives: Directiv
   )
 }
 
-function CycleOpRow({ op }: { op: CycleOp }) {
+function CycleOpRow({
+  op,
+  windows,
+  cycleWindow,
+}: {
+  op: CycleOp
+  windows: DayWindow[]
+  cycleWindow: WindowCode | null
+}) {
   const [title, setTitle] = useState(op.title)
   const [duration, setDuration] = useState(op.durationMin === null ? '' : String(op.durationMin))
+  const [saved, flash] = useSavedFlash()
 
   async function saveTitle() {
-    if (title !== op.title) await updateCycleOp(op.id, { title })
+    if (title !== op.title) {
+      await updateCycleOp(op.id, { title })
+      flash()
+    }
   }
   async function saveDuration() {
     const n = duration === '' ? null : Number(duration)
-    if (n !== op.durationMin) await updateCycleOp(op.id, { durationMin: n })
+    if (n !== op.durationMin) {
+      await updateCycleOp(op.id, { durationMin: n })
+      flash()
+    }
   }
+
+  const inheritedTitle = windows.find((w) => w.code === cycleWindow)?.title ?? 'в любое время'
 
   return (
     <div className="row" style={{ padding: '4px 0' }}>
       <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} style={{ maxWidth: 220 }} />
       <span className="r-end">
+        {saved && <span className="chip ok">сохранено</span>}
+        <select
+          value={op.window ?? ''}
+          onChange={(e) => updateCycleOp(op.id, { window: e.target.value || null })}
+        >
+          <option value="">{inheritedTitle} (унаследовано)</option>
+          {windows.map((w) => (
+            <option key={w.code} value={w.code}>{w.title}</option>
+          ))}
+        </select>
         <input
           type="number"
           min={0}
@@ -615,8 +844,21 @@ function CycleOpRow({ op }: { op: CycleOp }) {
   )
 }
 
-function NewCycleOpForm({ cycleId, nextIdx }: { cycleId: string; nextIdx: number }) {
+function NewCycleOpForm({
+  cycleId,
+  nextIdx,
+  windows,
+  cycleWindow,
+}: {
+  cycleId: string
+  nextIdx: number
+  windows: DayWindow[]
+  cycleWindow: WindowCode | null
+}) {
   const [title, setTitle] = useState('')
+  const [window, setWindow] = useState('')
+
+  const inheritedTitle = windows.find((w) => w.code === cycleWindow)?.title ?? 'в любое время'
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -633,8 +875,10 @@ function NewCycleOpForm({ cycleId, nextIdx }: { cycleId: string; nextIdx: number
       microVersion: null,
       durationMin: null,
       idx: nextIdx,
+      window: window || null,
     })
     setTitle('')
+    setWindow('')
   }
 
   return (
@@ -646,41 +890,13 @@ function NewCycleOpForm({ cycleId, nextIdx }: { cycleId: string; nextIdx: number
         onChange={(e) => setTitle(e.target.value)}
         style={{ flex: '1 1 auto' }}
       />
+      <select value={window} onChange={(e) => setWindow(e.target.value)}>
+        <option value="">{inheritedTitle} (унаследовано)</option>
+        {windows.map((w) => (
+          <option key={w.code} value={w.code}>{w.title}</option>
+        ))}
+      </select>
       <button className="btn" type="submit">+</button>
     </form>
-  )
-}
-
-/* ────────────────────────────────────────────────────────────
-   1.5 Директивы — только флаг свёртки, отдельного экрана нет.
-   ──────────────────────────────────────────────────────────── */
-
-function DirectivesSection() {
-  const directives = useLiveQuery(() => db.directives.toArray(), [])
-
-  return (
-    <div className="card">
-      <div className="card-h">
-        <h3>Директивы</h3>
-      </div>
-      <div className="note" style={{ marginBottom: 10 }}>
-        Операции циклов этой директивы сворачиваются в одну строку на «Сегодня».
-      </div>
-      {directives?.map((d) => (
-        <div className="row" key={d.id}>
-          {d.name}
-          <span className="r-end">
-            <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <input
-                type="checkbox"
-                checked={d.collapseOnToday}
-                onChange={(e) => updateDirective(d.id, { collapseOnToday: e.target.checked })}
-              />
-              сворачивать на «Сегодня»
-            </label>
-          </span>
-        </div>
-      ))}
-    </div>
   )
 }

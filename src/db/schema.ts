@@ -87,14 +87,16 @@ export type CyclePeriodicity =
   | { kind: 'по_случаю' }
 
 /**
- * Умственный и социальный выводятся из вида операции, сенсорный — из
- * места. Физический вывести не из чего: все прочие поля описывают
- * обстоятельства (с кем, где), а усилие — про тело и следа в
- * обстоятельствах не оставляет («нарубить дрова» и «разобрать документы»
- * неотличимы по виду и месту). Поэтому физический — единственный тип,
- * отмечаемый явно, через Operation.effort (см. Энергия.md).
+ * Умственный и социальный выводятся из вида операции. Физический вывести
+ * не из чего: все прочие поля описывают обстоятельства (с кем, где), а
+ * усилие — про тело и следа в обстоятельствах не оставляет («нарубить
+ * дрова» и «разобрать документы» неотличимы по виду и месту). Поэтому
+ * физический — единственный тип, отмечаемый явно, через Operation.effort
+ * (см. Энергия.md). Сенсорный не тип, а модификатор стоимости места —
+ * см. Place.factors, computed.ts#placeFactorBonus (задача 5, часть 4):
+ * у него не было собственного источника, он выводился только из места.
  */
-export type EnergyType = 'физический' | 'умственный' | 'социальный' | 'сенсорный'
+export type EnergyType = 'физический' | 'умственный' | 'социальный'
 
 /**
  * Разовая перегрузка операции экземпляра цикла: заменить, пропустить,
@@ -120,20 +122,18 @@ export interface Directive {
   /** Контрольная точка состояния: краткая оценка и дата среза. */
   stateNote: string | null
   stateAt: string | null
-  /**
-   * Операции циклов этой директивы сворачиваются в одну строку на
-   * «Сегодня» — важность задаётся директивой, а не длительностью
-   * (см. задача 3, п. 4.4). Операции целей не сворачиваются никогда.
-   */
-  collapseOnToday: boolean
 }
 
-/** У места есть профиль нагрузки: одна операция дома и в зале стоит по-разному. */
+/**
+ * У места есть профиль нагрузки: одна операция дома и в зале стоит
+ * по-разному. Прибавка к стоимости больше не хранится отдельным числом —
+ * она считается из factors: каждый фактор нагрузки даёт +1, потолок 3
+ * (см. computed.ts#placeFactorBonus, задача 5, часть 4). Список факторов —
+ * единственный источник правды о нагрузке места.
+ */
 export interface Place {
   id: string
   name: string
-  /** Прибавка к стоимости операции, выполняемой здесь. */
-  loadBonus: number
   factors: string[]
 }
 
@@ -155,11 +155,26 @@ export type WindowCode = string
  * заглушкой: одно и то же окно в разных профилях вмещает разное —
  * вместимость переехала в ProfileWindow, задаётся на профиль.
  */
+/** Отрезок ориентировочного времени: 'HH:MM'. Справочный, ничего не блокирует. */
+export interface TimeSegment {
+  start: string
+  end: string
+}
+
 export interface DayWindow {
   code: WindowCode
   title: string
   /** Единственное, что окно обещает — последовательность внутри дня. */
   idx: number
+  /**
+   * Ориентировочное время — список отрезков, не один интервал: окно может
+   * прерываться (рабочий день разрезан обедом). Пусто — время не задано,
+   * окно сортируется по idx (см. Время.md, задача 5, часть 1). Справочное:
+   * не валидирует, не двигает операции, не создаёт просрочек (п. 1.2).
+   * Живёт на окне, не на паре (профиль, окно) — в отличие от вместимости
+   * (ProfileWindow.capacityMin), время не зависит от профиля.
+   */
+  segments: TimeSegment[]
 }
 
 /**
@@ -168,11 +183,16 @@ export interface DayWindow {
  * то же (см. задача 4, п. 1.2). Отсутствие записи или capacityMin = 0
  * означает «в этом профиле окна нет» — computeWindowCapacity такое
  * окно не показывает на «Сегодня» (см. п. 1.3, п. 2.3).
+ *
+ * capacityMin = null — окно есть, но вместимость не отслеживается:
+ * время в нём целиком твоё, урывать нечего («Подъём», «Обед», «Дорога» —
+ * см. Время.md, задача 5, п. 1.4). Не путать с 0 — 0 означает «занято
+ * целиком», null означает «сколько влезло, столько влезло».
  */
 export interface ProfileWindow {
   profile: DayProfile
   window: WindowCode
-  capacityMin: number
+  capacityMin: number | null
 }
 
 /**
@@ -336,6 +356,22 @@ export interface Cycle {
    * ensureInstances просто не порождает экземпляры для цикла на паузе.
    */
   paused: boolean
+  /**
+   * Операции этого цикла сворачиваются в одну строку на «Сегодня» —
+   * важность задаётся циклом, а не длительностью (см. задача 3, п. 4.4,
+   * перенесено с директивы в задаче 5, п. 5.3: настройка стояла далеко
+   * от места, где виден её эффект). Операции целей не сворачиваются
+   * никогда, независимо от этого флага.
+   */
+  collapseOnToday: boolean
+  /**
+   * Список профилей, в которых цикл существует (см. Циклы.md#ЦИКЛ_И_
+   * ПРОФИЛЬ_ДНЯ, задача 6, часть 4). Пусто — во всех профилях, значение
+   * по умолчанию. Без этого поля офисные дни пришлось бы записывать
+   * дважды: в периодичности цикла и в активном профиле — переключатель
+   * должен быть один, профиль дня.
+   */
+  profiles: DayProfile[]
 }
 
 export interface CycleOp {
@@ -351,6 +387,14 @@ export interface CycleOp {
   /** Оценка длительности — цикл занимает окно всегда, вне зависимости от energyCost (см. задача 3, п. 1.3). */
   durationMin: number | null
   idx: number
+  /**
+   * Окно этой конкретной операции шаблона — если задано, побеждает над
+   * Cycle.window (см. задача 6, часть 5.1: цикл «Дорога» задаёт окно не
+   * на себе, а раздельно на операциях «Дорога в офис»/«Дорога домой»,
+   * т.к. это разные поездки в разное время суток, а не один интервал).
+   * null — наследует окно цикла, как было раньше.
+   */
+  window: WindowCode | null
 }
 
 export type CycleInstanceStatus = 'запланирован' | 'частично' | 'выполнен' | 'пропущен'
@@ -516,6 +560,14 @@ export interface Day {
    * в ProfileWindow. computeWindowCapacity это поле больше не читает.
    */
   blockedWindows: WindowCode[]
+  /**
+   * Перегрузка вместимости окна на сегодня — тот же принцип, что
+   * overrideKind у операции экземпляра цикла (задача 4), но на уровне
+   * дня и окна: профиль задаёт типовое значение, день его перекрывает,
+   * профиль не меняется (см. Время.md, задача 5, п. 2.7). Запись для
+   * окна отсутствует — вместимость берётся из ProfileWindow как обычно.
+   */
+  windowCapacityOverrides: { window: WindowCode; capacityMin: number }[]
 }
 
 export interface SusEvent {
@@ -568,7 +620,6 @@ export const LIMITS = {
     физический: 1,
     умственный: 2,
     социальный: 1,
-    сенсорный: 1,
   } as Record<EnergyType, number>,
   /**
    * Множитель профиля дня поверх переносимости (см. Энергия.md).
@@ -589,10 +640,10 @@ export const LIMITS = {
    * втрое, физическая почти не меняется.
    */
   stateMultiplier: {
-    обычное: { физический: 1.0, умственный: 1.0, социальный: 1.0, сенсорный: 1.0 },
-    сниженныйтонус: { физический: 0.5, умственный: 0.6, социальный: 0.7, сенсорный: 0.6 },
-    болезнь: { физический: 0.3, умственный: 0.4, социальный: 0.3, сенсорный: 0.4 },
-    напределе: { физический: 0.9, умственный: 0.6, социальный: 0.3, сенсорный: 0.5 },
+    обычное: { физический: 1.0, умственный: 1.0, социальный: 1.0 },
+    сниженныйтонус: { физический: 0.5, умственный: 0.6, социальный: 0.7 },
+    болезнь: { физический: 0.3, умственный: 0.4, социальный: 0.3 },
+    напределе: { физический: 0.9, умственный: 0.6, социальный: 0.3 },
   } as Record<State, Record<EnergyType, number>>,
   /** Цикл, пропущенный столько дней подряд, ставится на паузу (см. Циклы.md#Отслеживание). */
   cycleChainBreakSkips: 14,
@@ -800,7 +851,8 @@ export class SusDb extends Dexie {
         await tx
           .table('directives')
           .toCollection()
-          .modify((d: Directive) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма директивы версий 1–5: collapseOnToday здесь появлялось и снималось миграцией v5→v6
+          .modify((d: any) => {
             d.collapseOnToday = false
           })
         await tx
@@ -868,6 +920,144 @@ export class SusDb extends Dexie {
             op.instanceNote = null
             op.energyTypeOverride = null
           })
+      })
+
+    /**
+     * Аддитивно: расписание дня, сенсорный как модификатор, режимы плана
+     * и выполнения (см. Время.md, Режим_дня.md, Энергия.md, Циклы.md,
+     * задача 5). Новых таблиц нет — только новые/удалённые поля:
+     *   - windows: segments — новое поле, [] у всех существующих окон
+     *     (п. 1.1: время справочное, пустой список — «не задано»);
+     *   - cycles: collapseOnToday — переносится со старой директивы
+     *     цикла (п. 5.3: настройка была далеко от места, где виден её
+     *     эффект), а не сбрасывается в false;
+     *   - directives: collapseOnToday удаляется — свёртка теперь
+     *     свойство цикла, не директивы;
+     *   - days: windowCapacityOverrides — новое поле, [] у всех
+     *     существующих дней (п. 2.7);
+     *   - places: loadBonus удаляется — нагрузка места считается из
+     *     factors на лету (п. 4.2, см. computed.ts#placeFactorBonus);
+     *   - operations: energyTypeOverride = 'сенсорный' → 'умственный',
+     *     стоимость не трогается (п. 4.5) — тип 'сенсорный' исчезает
+     *     из EnergyType, override на него больше не валиден;
+     *   - settings: energyCarryOps лишается ключа 'сенсорный'.
+     */
+    this.version(6)
+      .stores({})
+      .upgrade(async (tx) => {
+        await tx
+          .table('windows')
+          .toCollection()
+          .modify((w: DayWindow) => {
+            w.segments = []
+          })
+
+        const directiveCollapse = new Map<number, boolean>()
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма директивы версий 1–5, до удаления collapseOnToday
+        for (const d of (await tx.table('directives').toArray()) as any[]) {
+          directiveCollapse.set(d.id, Boolean(d.collapseOnToday))
+        }
+        await tx
+          .table('cycles')
+          .toCollection()
+          .modify((c: Cycle) => {
+            c.collapseOnToday = directiveCollapse.get(c.directiveId) ?? false
+          })
+        await tx
+          .table('directives')
+          .toCollection()
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма директивы версий 1–5, до удаления collapseOnToday
+          .modify((d: any) => {
+            delete d.collapseOnToday
+          })
+
+        await tx
+          .table('days')
+          .toCollection()
+          .modify((d: Day) => {
+            d.windowCapacityOverrides = []
+          })
+
+        await tx
+          .table('places')
+          .toCollection()
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма места версий 1–5, до удаления loadBonus
+          .modify((p: any) => {
+            delete p.loadBonus
+          })
+
+        await tx
+          .table('operations')
+          .toCollection()
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- energyTypeOverride версий 1–5 мог содержать 'сенсорный', снятый из EnergyType
+          .modify((op: any) => {
+            if (op.energyTypeOverride === 'сенсорный') op.energyTypeOverride = 'умственный'
+          })
+
+        const settings = (await tx.table('settings').get('singleton')) as
+          | { id: 'singleton'; energyCarryOps: Record<string, number> }
+          | undefined
+        if (settings) {
+          delete settings.energyCarryOps['сенсорный']
+          await tx.table('settings').put(settings)
+        }
+      })
+
+    /**
+     * Аддитивно: профиль у цикла, окно у операции шаблона, починка
+     * артефакта миграции v4→v5 (см. Циклы.md#ЦИКЛ_И_ПРОФИЛЬ_ДНЯ,
+     * Время.md, задача 6):
+     *   - cycles: profiles — новое поле, [] у всех существующих циклов
+     *     (п. 4: пусто значит «во всех профилях», как было по факту);
+     *   - cycleOps: window — новое поле, null у всех существующих
+     *     операций шаблона (наследуют окно цикла, как и раньше — это
+     *     чистое расширение, а не смена поведения);
+     *   - profileWindows: миграция v4→v5 копировала одно старое
+     *     window.capacityMin (само по себе грубая оценка «длина×0.3» из
+     *     v3→v4) во все пять профилей одинаково, а seed() эту заглушку
+     *     осмысленными значениями так и не заменил — он досевает только
+     *     пустые таблицы, а эта уже была заполнена миграцией раньше
+     *     (см. задача 6, часть 1.3/1.4). Признак артефакта — одно и то
+     *     же число во всех пяти профилях сразу: ручной ввод через
+     *     ProfileWindowsEditor правит один профиль за раз и такой
+     *     синхронности не даёт. Такие записи обнуляются (capacityMin =
+     *     null — вместимость не отслеживается), а не подгоняются под
+     *     сегодняшние догадки seed.ts: числа, которых не было, не
+     *     восстанавливаются, а помечаются как отсутствующие.
+     */
+    this.version(7)
+      .stores({})
+      .upgrade(async (tx) => {
+        await tx
+          .table('cycles')
+          .toCollection()
+          .modify((c: Cycle) => {
+            c.profiles = []
+          })
+
+        await tx
+          .table('cycleOps')
+          .toCollection()
+          .modify((op: CycleOp) => {
+            op.window = null
+          })
+
+        const allProfileWindows = (await tx.table('profileWindows').toArray()) as ProfileWindow[]
+        const byWindow = new Map<WindowCode, ProfileWindow[]>()
+        for (const pw of allProfileWindows) {
+          byWindow.set(pw.window, [...(byWindow.get(pw.window) ?? []), pw])
+        }
+        const allProfiles: DayProfile[] = ['буднидома', 'будниофис', 'выходные', 'отпуск', 'дистанция3']
+        for (const [, rows] of byWindow) {
+          if (rows.length !== allProfiles.length) continue
+          const values = rows.map((r) => r.capacityMin)
+          const first = values[0]
+          const isArtifact = typeof first === 'number' && values.every((v) => v === first)
+          if (!isArtifact) continue
+          for (const row of rows) {
+            await tx.table('profileWindows').put({ ...row, capacityMin: null })
+          }
+        }
       })
   }
 }

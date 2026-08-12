@@ -56,10 +56,10 @@ a{color:inherit;text-decoration:none}
 
 /* ---------- NAV ---------- */
 .tabs{display:flex;gap:0;border-bottom:1px solid var(--line);margin-bottom:20px;flex-wrap:wrap}
-.tabs a{background:none;border:none;border-bottom:2px solid transparent;color:var(--dim);
+.tabs a,.tabs button{background:none;border:none;border-bottom:2px solid transparent;color:var(--dim);
   font-family:'Onest',sans-serif;font-size:13px;padding:8px 15px;cursor:pointer;transition:.12s;display:inline-block}
-.tabs a:hover{color:var(--chalk)}
-.tabs a.on{color:var(--chalk);border-bottom-color:var(--brass)}
+.tabs a:hover,.tabs button:hover{color:var(--chalk)}
+.tabs a.on,.tabs button.on{color:var(--chalk);border-bottom-color:var(--brass)}
 
 /* ---------- CARD ---------- */
 .card{background:var(--slate);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px}
@@ -141,6 +141,12 @@ textarea{resize:vertical;min-height:62px;line-height:1.5}
 .chk:checked{border-color:var(--brass);background:var(--brass)}
 .chk:checked::after{content:'';position:absolute;left:4px;top:1px;width:4px;height:8px;
   border:solid var(--graphite);border-width:0 2px 2px 0;transform:rotate(45deg)}
+
+/* Рамка чекбокса по источнику операции: синяя — цель, серая — цикл
+   (см. задача 5, п. 2.4). Отмеченное состояние по-прежнему заливается
+   латунью — различие видно только пока операция не выполнена. */
+.chk-goal{border-color:var(--brass-dim)}
+.chk-cycle{border-color:var(--dim-2)}
 
 .field-row{display:grid;gap:12px;grid-template-columns:1fr 1fr;margin-bottom:12px}
 .field{margin-bottom:12px}

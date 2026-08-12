@@ -20,7 +20,6 @@ export const DIRECTIVES: Directive[] = [
     rank: 1,
     stateNote: null,
     stateAt: null,
-    collapseOnToday: false,
   },
   {
     id: 2,
@@ -29,7 +28,6 @@ export const DIRECTIVES: Directive[] = [
     rank: null,
     stateNote: null,
     stateAt: null,
-    collapseOnToday: false,
   },
   {
     id: 3,
@@ -38,7 +36,6 @@ export const DIRECTIVES: Directive[] = [
     rank: null,
     stateNote: null,
     stateAt: null,
-    collapseOnToday: false,
   },
   {
     id: 4,
@@ -47,7 +44,6 @@ export const DIRECTIVES: Directive[] = [
     rank: null,
     stateNote: null,
     stateAt: null,
-    collapseOnToday: false,
   },
   {
     id: 5,
@@ -56,19 +52,18 @@ export const DIRECTIVES: Directive[] = [
     rank: null,
     stateNote: null,
     stateAt: null,
-    collapseOnToday: false,
   },
   {
     id: 6,
+    // Быт — содержание этой директивы (Циклы.md: «стирка, уборка,
+    // глажка → Обеспечение_комфорта»), отдельной директивы «быт» в
+    // модели нет (см. задача 3, п. 4.4). Свёртка на «Сегодня» теперь
+    // флаг на самих циклах быта (collapseOnToday), не здесь — см. CYCLES.
     name: 'Обеспечение комфорта',
     kind: 'поддерживающая',
     rank: null,
     stateNote: null,
     stateAt: null,
-    // Быт — содержание этой директивы (Циклы.md: «стирка, уборка,
-    // глажка → Обеспечение_комфорта»), отдельной директивы «быт» в
-    // модели нет (см. задача 3, п. 4.4).
-    collapseOnToday: true,
   },
   {
     id: 7,
@@ -77,7 +72,6 @@ export const DIRECTIVES: Directive[] = [
     rank: null,
     stateNote: null,
     stateAt: null,
-    collapseOnToday: false,
   },
 ]
 
@@ -104,19 +98,21 @@ export const FUNDS: Fund[] = [
    ──────────────────────────────────────────────────────────── */
 
 export const PLACES: Place[] = [
-  { id: 'дом', name: 'Дом', loadBonus: 0, factors: [] },
+  { id: 'дом', name: 'Дом', factors: [] },
   {
     id: 'офис',
     name: 'Открытый офис',
-    loadBonus: 1,
     factors: ['сенсорная перегрузка', 'переключение контекстов'],
   },
   {
     id: 'учреждение',
     name: 'Учреждение',
-    loadBonus: 2,
     factors: ['сенсорная перегрузка', 'социальное напряжение', 'неопределённость'],
   },
+  // Дорога на работу (задача 6, часть 5.1) — метро в час пик как пример
+  // сенсорной перегрузки прямо из Энергия.md#Отдельно:_очередь_во_
+  // внешней_системе / Время.md.
+  { id: 'метро', name: 'Метро в час пик', factors: ['сенсорная перегрузка'] },
 ]
 
 /* ────────────────────────────────────────────────────────────
@@ -125,49 +121,69 @@ export const PLACES: Place[] = [
    ──────────────────────────────────────────────────────────── */
 
 /**
- * Окно обещает только последовательность (idx) — ни часов, ни
- * вместимости больше не хранит (см. задача 4, п. 1.3). Вместимость —
- * ниже, в PROFILE_WINDOWS: свойство пары (профиль, окно).
+ * Окно обещает последовательность (idx) и, необязательно, ориентировочное
+ * время — список отрезков (см. Время.md, задача 5, п. 1.1). Вместимость —
+ * ниже, в PROFILE_WINDOWS: свойство пары (профиль, окно), не окна.
+ * «Рабочее» — два отрезка (обед разрезает день) — тот же пример, что
+ * в задаче: демонстрирует раздел «продолжение» на «Сегодня» из коробки.
  */
 export const WINDOWS: DayWindow[] = [
-  { code: 'утро', title: 'Подъём', idx: 0 },
-  { code: 'дорога_туда', title: 'Дорога', idx: 1 },
-  { code: 'работа', title: 'Рабочее', idx: 2 },
-  { code: 'обед', title: 'Обед', idx: 3 },
-  { code: 'дорога_обратно', title: 'Дорога', idx: 4 },
-  { code: 'вечер', title: 'Вечер', idx: 5 },
-  { code: 'поздний_вечер', title: 'Поздний вечер', idx: 6 },
+  { code: 'утро', title: 'Подъём', idx: 0, segments: [{ start: '07:00', end: '07:45' }] },
+  { code: 'дорога_туда', title: 'Дорога', idx: 1, segments: [{ start: '08:00', end: '09:00' }] },
+  {
+    code: 'работа',
+    title: 'Рабочее',
+    idx: 2,
+    segments: [
+      { start: '10:00', end: '13:00' },
+      { start: '13:45', end: '18:00' },
+    ],
+  },
+  { code: 'обед', title: 'Обед', idx: 3, segments: [{ start: '13:00', end: '13:45' }] },
+  { code: 'дорога_обратно', title: 'Дорога', idx: 4, segments: [{ start: '18:00', end: '19:00' }] },
+  { code: 'вечер', title: 'Вечер', idx: 5, segments: [{ start: '19:00', end: '22:00' }] },
+  { code: 'поздний_вечер', title: 'Поздний вечер', idx: 6, segments: [{ start: '22:00', end: '23:30' }] },
   // Широкое дневное окно вне занятости наймом — используется циклами
   // вроде интервального «Фитнеса», для которого нет фиксированного дня.
-  { code: 'день', title: 'День', idx: 7 },
+  // Без времени намеренно: сортируется по idx, в хвосте списка.
+  { code: 'день', title: 'День', idx: 7, segments: [] },
 ]
 
 /**
  * Вместимость — свойство пары (профиль, окно), не окна самого по себе
- * (см. задача 4, п. 1.2): рабочее окно в офисный день и в домашний —
- * не одно и то же. «Работа» занята наймом (0) в обоих будних профилях
- * и в дистанции 3, а в выходные/отпуск, наоборот, освобождается —
- * найма в этот день нет, слот становится обычным свободным временем
- * (не путать с «занято» в старом смысле блокировки: значение просто
- * большое, как у любого другого свободного окна). Дорога получает
- * ненулевую вместимость только в будниофис, где она реально существует.
- * Стартовые значения — догадка того же класса, что и пороги в LIMITS.
+ * (см. задача 4, п. 1.2). «Работа» в обоих будних профилях вмещает ровно
+ * восьмичасовой рабочий день (480) — с задачи 6 наём вошёл в систему
+ * циклом с операцией «Рабочий день» 480 мин внутри этого окна, а не
+ * непроницаемым блоком: свободное время в нём считается как остаток за
+ * вычетом операции, а не отдельным флагом «занято» (см. Время.md#
+ * ОКНО:_ОРИЕНТИРОВОЧНОЕ_ВРЕМЯ_И_ВМЕСТИМОСТЬ, «после того как наём стал
+ * циклом, вместимость почти не нужна и рабочему окну»). В выходные/
+ * отпуск, где цикла найма нет вовсе, окно остаётся обычным свободным
+ * временем большого объёма. Дорога получает реальную вместимость только
+ * в будниофис, где она существует, — и там null, а не число: время в
+ * ней целиком твоё (см. Время.md, задача 5, п. 1.4). В профилях без
+ * коммьюта («буднидома», «выходные», «отпуск», «дистанция3») дороги нет
+ * вовсе — 0, как раньше.
+ *
+ * «Подъём» и «Обед» — null во всех профилях: время целиком твоё, вместимость
+ * не отслеживается (п. 1.4). Стартовые значения остальных окон — догадка
+ * того же класса, что и пороги в LIMITS.
  */
-const PROFILE_CAPACITY: Record<DayProfile, Record<string, number>> = {
+const PROFILE_CAPACITY: Record<DayProfile, Record<string, number | null>> = {
   буднидома: {
-    утро: 30, дорога_туда: 0, работа: 0, обед: 40, дорога_обратно: 0, вечер: 100, поздний_вечер: 40, день: 0,
+    утро: null, дорога_туда: 0, работа: 480, обед: null, дорога_обратно: 0, вечер: 100, поздний_вечер: 40, день: 0,
   },
   будниофис: {
-    утро: 20, дорога_туда: 10, работа: 0, обед: 30, дорога_обратно: 10, вечер: 80, поздний_вечер: 30, день: 0,
+    утро: null, дорога_туда: null, работа: 480, обед: null, дорога_обратно: null, вечер: 80, поздний_вечер: 30, день: 0,
   },
   выходные: {
-    утро: 40, дорога_туда: 0, работа: 200, обед: 50, дорога_обратно: 0, вечер: 120, поздний_вечер: 50, день: 180,
+    утро: null, дорога_туда: 0, работа: 200, обед: null, дорога_обратно: 0, вечер: 120, поздний_вечер: 50, день: 180,
   },
   отпуск: {
-    утро: 45, дорога_туда: 0, работа: 250, обед: 60, дорога_обратно: 0, вечер: 140, поздний_вечер: 60, день: 240,
+    утро: null, дорога_туда: 0, работа: 250, обед: null, дорога_обратно: 0, вечер: 140, поздний_вечер: 60, день: 240,
   },
   дистанция3: {
-    утро: 30, дорога_туда: 0, работа: 0, обед: 40, дорога_обратно: 0, вечер: 60, поздний_вечер: 40, день: 60,
+    утро: null, дорога_туда: 0, работа: 0, обед: null, дорога_обратно: 0, вечер: 60, поздний_вечер: 40, день: 60,
   },
 }
 
@@ -183,7 +199,7 @@ export const PROFILE_WINDOWS: ProfileWindow[] = Object.entries(PROFILE_CAPACITY)
 /** Заводские значения — засевают settings при первом запуске (см. задача 4, п. 1.1). */
 export const SETTINGS: Settings = {
   id: 'singleton',
-  energyCarryOps: { физический: 1, умственный: 2, социальный: 1, сенсорный: 1 },
+  energyCarryOps: { физический: 1, умственный: 2, социальный: 1 },
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -214,6 +230,8 @@ export const CYCLES: Cycle[] = [
     placeId: 'дом',
     physicalActivity: true,
     paused: false,
+    collapseOnToday: false,
+    profiles: [],
   },
   {
     id: 'cycle-charge',
@@ -230,6 +248,8 @@ export const CYCLES: Cycle[] = [
     placeId: 'дом',
     physicalActivity: true,
     paused: false,
+    collapseOnToday: false,
+    profiles: [],
   },
   {
     id: 'cycle-household',
@@ -243,6 +263,10 @@ export const CYCLES: Cycle[] = [
     placeId: 'дом',
     physicalActivity: false,
     paused: false,
+    // Посуда, зубы и стирка занимают одну строку вместо шести на
+    // «Сегодня» (см. Циклы.md#ФОНОВОЕ_ДЕЛО, задача 5, п. 5.3).
+    collapseOnToday: true,
+    profiles: [],
   },
   {
     id: 'cycle-laundry',
@@ -256,6 +280,63 @@ export const CYCLES: Cycle[] = [
     placeId: 'дом',
     physicalActivity: false,
     paused: false,
+    collapseOnToday: true,
+    profiles: [],
+  },
+  // Наём и дорога — задача 6, часть 5: наём входит циклом, не целью и не
+  // директивой (Циклы.md#РАБОТА_ПО_НАЙМУ_—_ЦИКЛ). Два цикла, не один:
+  // из дома и в офисе отличаются местом, а место даёт разные модификаторы
+  // энергии — править экземпляр каждый день была бы та самая синхронная
+  // возня, от которой умер прототип. Директива 3 — «Улучшение финансов»:
+  // на работу ходят за деньгами, не за развитием.
+  {
+    id: 'cycle-work-home',
+    directiveId: 3,
+    code: 'н1',
+    title: 'Наём из дома',
+    periodicity: { kind: 'ежедневно' },
+    window: 'работа',
+    dependsOnCycleId: null,
+    tracked: false,
+    placeId: null,
+    physicalActivity: false,
+    paused: false,
+    collapseOnToday: false,
+    profiles: ['буднидома'],
+  },
+  {
+    id: 'cycle-work-office',
+    directiveId: 3,
+    code: 'н2',
+    title: 'Наём в офисе',
+    periodicity: { kind: 'ежедневно' },
+    window: 'работа',
+    dependsOnCycleId: null,
+    tracked: false,
+    placeId: 'офис',
+    physicalActivity: false,
+    paused: false,
+    collapseOnToday: false,
+    profiles: ['будниофис'],
+  },
+  {
+    id: 'cycle-commute',
+    directiveId: 3,
+    code: 'д',
+    title: 'Дорога',
+    periodicity: { kind: 'ежедневно' },
+    // Окно не задаётся на цикле — две поездки в разное время суток
+    // задают окно каждая на своей операции (см. CycleOp ниже, задача 6,
+    // часть 5.1): одно окно с двумя отрезками делило бы общую
+    // вместимость между поездками, а это разные окна дня.
+    window: null,
+    dependsOnCycleId: null,
+    tracked: false,
+    placeId: 'метро',
+    physicalActivity: false,
+    paused: false,
+    collapseOnToday: false,
+    profiles: ['будниофис'],
   },
 ]
 
@@ -270,6 +351,7 @@ export const CYCLE_OPS: CycleOp[] = [
     microVersion: null,
     durationMin: 120,
     idx: 0,
+    window: null,
   },
   {
     id: 'op-charge-a',
@@ -281,6 +363,7 @@ export const CYCLE_OPS: CycleOp[] = [
     microVersion: null,
     durationMin: 25,
     idx: 0,
+    window: null,
   },
   {
     id: 'op-household-a',
@@ -292,6 +375,7 @@ export const CYCLE_OPS: CycleOp[] = [
     microVersion: null,
     durationMin: 30,
     idx: 0,
+    window: null,
   },
   {
     id: 'op-laundry-a',
@@ -303,6 +387,55 @@ export const CYCLE_OPS: CycleOp[] = [
     microVersion: null,
     durationMin: 20,
     idx: 0,
+    window: null,
+  },
+  {
+    id: 'op-work-home-a',
+    cycleId: 'cycle-work-home',
+    code: 'н1A',
+    title: 'Рабочий день',
+    energyCost: 2,
+    effort: false,
+    microVersion: null,
+    durationMin: 480,
+    idx: 0,
+    window: null,
+  },
+  {
+    id: 'op-work-office-a',
+    cycleId: 'cycle-work-office',
+    code: 'н2A',
+    title: 'Рабочий день',
+    energyCost: 2,
+    effort: false,
+    microVersion: null,
+    durationMin: 480,
+    idx: 0,
+    window: null,
+  },
+  {
+    id: 'op-commute-a',
+    cycleId: 'cycle-commute',
+    code: 'дA',
+    title: 'Дорога в офис',
+    energyCost: 1,
+    effort: false,
+    microVersion: null,
+    durationMin: 50,
+    idx: 0,
+    window: 'дорога_туда',
+  },
+  {
+    id: 'op-commute-b',
+    cycleId: 'cycle-commute',
+    code: 'дB',
+    title: 'Дорога домой',
+    energyCost: 1,
+    effort: false,
+    microVersion: null,
+    durationMin: 50,
+    idx: 1,
+    window: 'дорога_обратно',
   },
 ]
 

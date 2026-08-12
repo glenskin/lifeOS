@@ -21,7 +21,6 @@ import {
   createCycleOp,
   updateCycleOp,
   deleteCycleOp,
-  updateDirective,
   triggerOccasionInstance,
   ensureInstances,
 } from './repo'
@@ -47,9 +46,9 @@ describe('окна: CRUD и порядок вывода (задача 4, п. 1.3
     await db.windows.clear()
     await db.profileWindows.clear()
     // Порядок вставки намеренно перепутан относительно idx.
-    await createWindow({ code: 'c', title: 'Третье', idx: 2 })
-    await createWindow({ code: 'a', title: 'Первое', idx: 0 })
-    await createWindow({ code: 'b', title: 'Второе', idx: 1 })
+    await createWindow({ code: 'c', title: 'Третье', idx: 2, segments: [] })
+    await createWindow({ code: 'a', title: 'Первое', idx: 0, segments: [] })
+    await createWindow({ code: 'b', title: 'Второе', idx: 1, segments: [] })
     await setProfileWindowCapacity('буднидома', 'c', 10)
     await setProfileWindowCapacity('буднидома', 'a', 10)
     await setProfileWindowCapacity('буднидома', 'b', 10)
@@ -58,8 +57,25 @@ describe('окна: CRUD и порядок вывода (задача 4, п. 1.3
     expect(capacities.map((c) => c.code)).toEqual(['a', 'b', 'c'])
   })
 
+  it('окно с известным временем встаёт по времени начала, даже добавленное последним в середину дня (задача 5, п. 2.6)', async () => {
+    await db.windows.clear()
+    await db.profileWindows.clear()
+    await createWindow({ code: 'утро', title: 'Утро', idx: 0, segments: [{ start: '07:00', end: '08:00' }] })
+    await createWindow({ code: 'вечер', title: 'Вечер', idx: 1, segments: [{ start: '19:00', end: '22:00' }] })
+    // Без времени — уходит в хвост по idx, даже если idx маленький.
+    await createWindow({ code: 'гибкое', title: 'Гибкое', idx: -1, segments: [] })
+    // Добавлено последним, но время ставит его в середину дня.
+    await createWindow({ code: 'обед', title: 'Обед', idx: 5, segments: [{ start: '13:00', end: '13:45' }] })
+    for (const code of ['утро', 'вечер', 'гибкое', 'обед']) {
+      await setProfileWindowCapacity('буднидома', code, 10)
+    }
+
+    const capacities = await computeWindowCapacity('2026-08-12')
+    expect(capacities.map((c) => c.code)).toEqual(['утро', 'обед', 'вечер', 'гибкое'])
+  })
+
   it('создаёт, переименовывает и удаляет окно вместе с его вместимостью во всех профилях', async () => {
-    await createWindow({ code: 'новое', title: 'Новое окно', idx: 99 })
+    await createWindow({ code: 'новое', title: 'Новое окно', idx: 99, segments: [] })
     await setProfileWindowCapacity('буднидома', 'новое', 15)
     await setProfileWindowCapacity('выходные', 'новое', 60)
 
@@ -85,7 +101,7 @@ describe('окна: CRUD и порядок вывода (задача 4, п. 1.3
 
 describe('переносимость — ввод пользователя, не LIMITS (задача 4, п. 1.1)', () => {
   it('updateEnergyCarryOps меняет значение, которое читает computeDayBudget', async () => {
-    await updateEnergyCarryOps({ физический: 5, умственный: 5, социальный: 5, сенсорный: 5 })
+    await updateEnergyCarryOps({ физический: 5, умственный: 5, социальный: 5 })
     const carry = await getEnergyCarryOps()
     expect(carry.физический).toBe(5)
   })
@@ -104,6 +120,8 @@ describe('циклы: CRUD (задача 4, п. 1.4)', () => {
       placeId: null,
       physicalActivity: false,
       paused: false,
+      collapseOnToday: false,
+      profiles: [],
     })
     const opId = await createCycleOp({
       cycleId,
@@ -114,6 +132,7 @@ describe('циклы: CRUD (задача 4, п. 1.4)', () => {
       microVersion: null,
       durationMin: null,
       idx: 0,
+      window: null,
     })
 
     await updateCycle(cycleId, { title: 'Переименован' })
@@ -143,6 +162,8 @@ describe('циклы: CRUD (задача 4, п. 1.4)', () => {
       placeId: null,
       physicalActivity: false,
       paused: false,
+      collapseOnToday: false,
+      profiles: [],
     })
 
     // ensureInstances её не трогает — форма не порождается по расписанию.
@@ -155,19 +176,24 @@ describe('циклы: CRUD (задача 4, п. 1.4)', () => {
   })
 })
 
-describe('директивы: только флаг свёртки правится отсюда (задача 4, п. 1.5)', () => {
-  it('updateDirective меняет collapseOnToday', async () => {
-    await db.directives.add({
-      id: 1,
-      name: 'Тест',
-      kind: 'программная',
-      rank: null,
-      stateNote: null,
-      stateAt: null,
+describe('циклы: флаг свёртки «фоновое дело» (задача 5, п. 5.3)', () => {
+  it('updateCycle меняет collapseOnToday — флаг переехал с директивы на цикл', async () => {
+    const cycleId = await createCycle({
+      directiveId: 1,
+      code: 'ф',
+      title: 'Фоновый тест',
+      periodicity: { kind: 'ежедневно' },
+      window: null,
+      dependsOnCycleId: null,
+      tracked: false,
+      placeId: null,
+      physicalActivity: false,
+      paused: false,
       collapseOnToday: false,
+      profiles: [],
     })
-    await updateDirective(1, { collapseOnToday: true })
-    expect((await db.directives.get(1))?.collapseOnToday).toBe(true)
+    await updateCycle(cycleId, { collapseOnToday: true })
+    expect((await db.cycles.get(cycleId))?.collapseOnToday).toBe(true)
   })
 })
 

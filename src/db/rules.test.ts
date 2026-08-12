@@ -140,6 +140,7 @@ describe('бюджет дня', () => {
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
+      windowCapacityOverrides: [],
     }
     await db.days.put(day)
 
@@ -240,6 +241,8 @@ describe('циклы: шаблон и экземпляр дня', () => {
       placeId: null,
       physicalActivity: false,
       paused: false,
+      collapseOnToday: false,
+      profiles: [],
     })
     const templateOpId = await createCycleOp({
       cycleId,
@@ -250,6 +253,7 @@ describe('циклы: шаблон и экземпляр дня', () => {
       microVersion: null,
       durationMin: null,
       idx: 0,
+      window: null,
     })
 
     const [instance] = await ensureInstances('2026-05-01')
