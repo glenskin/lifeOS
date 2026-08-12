@@ -75,6 +75,8 @@ function operationInput(owner: { checkpointId?: string; cycleDayId?: string; pro
     notBeforeMin: null,
     templateOpId: null,
     overrideKind: 'нет' as const,
+    instanceNote: null,
+    energyTypeOverride: null,
     tags: [],
     plannedFor: null,
     doneAt: null,

@@ -10,7 +10,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db, LIMITS } from './schema'
 import type { Goal, Checkpoint, Operation, Day } from './schema'
-import { WINDOWS } from './seed'
+import { WINDOWS, PROFILE_WINDOWS } from './seed'
 import { createGoal, createCheckpoint, createOperation, updateOperation, getOperation } from './repo'
 import { computeWindowCapacity, computeDayBudget, canPlanOperation, shouldCheckPlanning } from './computed'
 
@@ -21,8 +21,10 @@ beforeEach(async () => {
     db.operations.clear(),
     db.days.clear(),
     db.windows.clear(),
+    db.profileWindows.clear(),
   ])
   await db.windows.bulkPut(WINDOWS)
+  await db.profileWindows.bulkPut(PROFILE_WINDOWS)
 })
 
 function goalInput(overrides: Partial<Goal> = {}): Omit<Goal, 'id'> {
@@ -78,6 +80,8 @@ function operationInput(
     notBeforeMin: null,
     templateOpId: null,
     overrideKind: 'нет',
+    instanceNote: null,
+    energyTypeOverride: null,
     tags: [],
     plannedFor: null,
     doneAt: null,
@@ -133,11 +137,12 @@ describe('вместимость окна', () => {
     expect(evening?.plannedUnknownMin).toBe(3 * LIMITS.defaultDurationMin)
   })
 
-  it('рабочее окно занято по умолчанию в профиле «будни»', async () => {
-    // Дня нет — вместимость выводится из профиля «будни».
+  it('рабочее окно занято по умолчанию в профиле «буднидома»', async () => {
+    // Дня нет — вместимость выводится из профиля «буднидома» (см. п. 1.2):
+    // «работа» занята наймом, вместимость 0 — окно не показывается (п. 2.3).
     const capacities = await computeWindowCapacity('2026-03-11')
     const work = capacities.find((c) => c.code === 'работа')
-    expect(work?.blocked).toBe(true)
+    expect(work?.totalMin).toBe(0)
   })
 
   it('профиль «отпуск» освобождает рабочее окно', async () => {
@@ -156,18 +161,21 @@ describe('вместимость окна', () => {
 
     const capacities = await computeWindowCapacity('2026-03-12')
     const work = capacities.find((c) => c.code === 'работа')
-    expect(work?.blocked).toBe(false)
+    expect(work?.totalMin).toBeGreaterThan(0)
   })
 })
 
 describe('canPlanOperation — обе проверки: энергия и время', () => {
-  it('операция не планируется в заблокированное окно', async () => {
+  it('операция не планируется в окно с нулевой вместимостью в сегодняшнем профиле', async () => {
     const cpId = await newCheckpointId()
     const opId = await createOperation(operationInput(cpId, { energyCost: 1, durationMin: 10 }))
 
+    // «Работа» занята наймом в буднидома (профиль по умолчанию) —
+    // вместимость 0 (см. задача 4, п. 1.2/2.3), а не отдельный флаг
+    // «занято»: capacity=0 сама по себе и есть отказ.
     const result = await canPlanOperation(opId, '2026-03-13', 'работа')
     expect(result.ok).toBe(false)
-    expect(result.reason).toMatch(/занято/)
+    expect(result.reason).toMatch(/нет в сегодняшнем профиле/)
   })
 
   it('планирование при превышении известного отклоняется', async () => {
@@ -310,6 +318,8 @@ describe('shouldCheckPlanning — когда проверять при обно�
       notBeforeMin: null,
       templateOpId: null,
       overrideKind: 'нет',
+    instanceNote: null,
+    energyTypeOverride: null,
       tags: [],
       plannedFor: '2026-03-20',
       doneAt: null,
@@ -465,23 +475,24 @@ describe('repo.updateOperation — проверка планирования в�
   it('перенос на другой день проверяется заново', async () => {
     const cpId = await newCheckpointId()
     const day2 = '2026-03-28'
-    await db.days.put({
-      onDate: day2,
-      profile: 'буднидома',
-      state: 'обычное',
-      energyPhysical: null,
-      energyMental: null,
-      budget: 11,
-      loadFactors: [],
-      focusOperationId: null,
-      blockedWindows: ['вечер'],
-    })
+
+    // «Вечер» буднидома вмещает 100 минут — на day2 уже точно заняты
+    // все 100 другой операцией.
+    await createOperation(
+      operationInput(cpId, {
+        code: 'op-busy-day2',
+        energyCost: 1,
+        plannedFor: day2,
+        window: 'вечер',
+        durationMin: 100,
+      }),
+    )
 
     const opId = await createOperation(
       operationInput(cpId, { energyCost: 1, plannedFor: '2026-03-27', window: 'вечер', durationMin: 30 }),
     )
 
-    // На новый день «вечер» занят явно — перенос должен отклониться.
+    // На новый день «вечер» уже занят другой операцией — перенос должен отклониться.
     await expect(updateOperation(opId, { plannedFor: day2 })).rejects.toThrow()
   })
 })

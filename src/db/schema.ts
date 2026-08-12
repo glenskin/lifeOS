@@ -1,4 +1,4 @@
-import Dexie, { type EntityTable } from 'dexie'
+import Dexie, { type EntityTable, type Table } from 'dexie'
 
 /* ────────────────────────────────────────────────────────────
    Перечисления. Держим строками, а не числами: читаемо в DevTools
@@ -97,12 +97,16 @@ export type CyclePeriodicity =
 export type EnergyType = 'физический' | 'умственный' | 'социальный' | 'сенсорный'
 
 /**
- * Разовая перегрузка операции экземпляра цикла: заменить, пропустить
- * или сократить до микроверсии — шаблон при этом не трогается
- * (см. Циклы.md#Разовая_замена). Применимо только к операциям,
- * принадлежащим cycleDayId; для прочих владельцев остаётся 'нет'.
+ * Разовая перегрузка операции экземпляра цикла: заменить, пропустить,
+ * сократить до микроверсии — или перегрузить длительность/стоимость/
+ * усилие/заметку, не меняя названия ('перегрузка', см. задача 4,
+ * часть 3: «Готовка» осталась «Готовкой», просто сегодня варится рагу
+ * на 120 минут вместо обычных 40). Шаблон при этом не трогается ни
+ * при каком значении (см. Циклы.md#Разовая_замена). Применимо только
+ * к операциям, принадлежащим cycleDayId; для прочих владельцев
+ * остаётся 'нет'.
  */
-export type OperationOverride = 'нет' | 'замена' | 'пропуск' | 'микро'
+export type OperationOverride = 'нет' | 'замена' | 'пропуск' | 'микро' | 'перегрузка'
 
 /* ────────────────────────────────────────────────────────────
    Ω — справочники
@@ -135,36 +139,51 @@ export interface Place {
 
 /**
  * Окна, а не календарь: точное время ломается при первом сдвиге,
- * окно требует только порядка внутри себя (см. Время.md).
+ * окно требует только порядка внутри себя (см. Время.md). Строка,
+ * не закрытый список литералов — окна теперь полноценно CRUD'ятся
+ * пользователем на экране «Режим дня» (см. задача 4, п. 1.3), код
+ * произвольный, задаётся при создании. Семь исходных кодов
+ * ('утро'…'день') остаются просто исходными данными сида, не
+ * зашитым в тип каталогом.
  */
-export type WindowCode =
-  | 'утро'
-  | 'дорога_туда'
-  | 'работа'
-  | 'обед'
-  | 'дорога_обратно'
-  | 'вечер'
-  | 'поздний_вечер'
-  /** Широкое дневное окно вне занятости наймом — для циклов вроде интервального фитнеса. */
-  | 'день'
+export type WindowCode = string
 
+/**
+ * Окно обещает только последовательность (idx) — ни времени суток,
+ * ни вместимости оно больше не хранит (см. задача 4, п. 1.3). Часы
+ * начала/конца и глобальная вместимость были снятой в задаче 3
+ * заглушкой: одно и то же окно в разных профилях вмещает разное —
+ * вместимость переехала в ProfileWindow, задаётся на профиль.
+ */
 export interface DayWindow {
   code: WindowCode
   title: string
-  /** Ориентир, не расписание. 'HH:MM'. */
-  startsAt: string
-  endsAt: string
+  /** Единственное, что окно обещает — последовательность внутри дня. */
   idx: number
-  /** Занято по умолчанию: работа, дорога. Профиль дня может переопределить. */
-  blockedByDefault: boolean
-  /**
-   * Свободная вместимость, которую задаёт пользователь в настройках
-   * окна — не длина интервала (см. задача 3, п. 4.2). Рабочее окно
-   * длится 600 минут, но свободно от силы 30–60: остальное занято
-   * наймом. computeWindowCapacity считает вместимость отсюда, а не
-   * из startsAt/endsAt.
-   */
+}
+
+/**
+ * Вместимость окна — свойство пары (профиль, окно), не окна самого
+ * по себе: рабочее окно в офисный день и в домашний день — не одно и
+ * то же (см. задача 4, п. 1.2). Отсутствие записи или capacityMin = 0
+ * означает «в этом профиле окна нет» — computeWindowCapacity такое
+ * окно не показывает на «Сегодня» (см. п. 1.3, п. 2.3).
+ */
+export interface ProfileWindow {
+  profile: DayProfile
+  window: WindowCode
   capacityMin: number
+}
+
+/**
+ * Единственная строка настроек — переносимость по типам, введённая
+ * пользователем (см. задача 4, п. 1.1), а не догадка автора в LIMITS.
+ * LIMITS.energyCarryOps остаётся как заводское значение по умолчанию,
+ * которым засевается эта запись при первом запуске.
+ */
+export interface Settings {
+  id: 'singleton'
+  energyCarryOps: Record<EnergyType, number>
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -248,6 +267,22 @@ export interface Operation {
   templateOpId: string | null
   /** Что сделано с унаследованной операцией сегодня. Не трогает шаблон. */
   overrideKind: OperationOverride
+  /**
+   * Свободный текст у перегруженного экземпляра — переменный состав,
+   * который не стоит разбивать на отдельные операции («пол, санузел,
+   * раковина, пыль» вместо четырёх строк «Уборки», см. задача 4, п. 3.1).
+   * Операция выполняется целиком или никак — заметка описывает состав,
+   * не создаёт подопераций.
+   */
+  instanceNote: string | null
+  /**
+   * Ручной ответ на «какой тип?», когда каскад вывода не сработал ни
+   * по одному правилу и стоимость не ноль (см. Энергия.md, задача 4,
+   * часть 4). Последний фолбэк перед дефолтным «умственный» в
+   * deriveEnergyType — не подменяет и не переставляет остальные
+   * правила каскада.
+   */
+  energyTypeOverride: EnergyType | null
   /** Оси группировки: одна-поездка, один-инвентарь, один-контакт, пока-жду. */
   tags: string[]
   plannedFor: string | null
@@ -474,7 +509,12 @@ export interface Day {
   /** Устаревшее поле: computeDayBudget больше не вычитает факторы нагрузки из пула. */
   loadFactors: { name: string; category: string; value: number }[]
   focusOperationId: string | null
-  /** Занятые окна конкретного дня. Переопределяет blockedByDefault. */
+  /**
+   * Устаревшее поле версий 1–4: занятые окна задавались списком кодов
+   * поверх DayWindow.blockedByDefault. Обе сущности исчезли в задаче 4 —
+   * «занято» теперь означает capacityMin = 0 у пары (профиль, окно)
+   * в ProfileWindow. computeWindowCapacity это поле больше не читает.
+   */
   blockedWindows: WindowCode[]
 }
 
@@ -515,10 +555,14 @@ export const LIMITS = {
    */
   defaultDurationMin: 30,
   /**
+   * Заводское значение по умолчанию — источником правды для
+   * computeDayBudget стала таблица settings (задача 4, п. 1.1):
+   * переносимость теперь вводит пользователь на экране «Режим дня»,
+   * а не читает догадку автора отсюда напрямую. Этой записью только
+   * засевается settings при первом запуске (см. seed.ts).
    * Переносимость задаётся в операциях, хранится в единицах
    * (см. Энергия.md#ПЕРЕНОСИМОСТЬ_ЗАДАЁТСЯ_В_ОПЕРАЦИЯХ). Обычная
    * операция = стоимость 2, поэтому бюджет буден = ops × 2.
-   * Стартовые значения — самооценка автора, догадка как и остальные пороги.
    */
   energyCarryOps: {
     физический: 1,
@@ -562,6 +606,9 @@ export class SusDb extends Dexie {
   directives!: EntityTable<Directive, 'id'>
   places!: EntityTable<Place, 'id'>
   windows!: EntityTable<DayWindow, 'code'>
+  /** Ключ составной — вместимость свойство пары (профиль, окно), не окна самого по себе. */
+  profileWindows!: Table<ProfileWindow, [DayProfile, WindowCode]>
+  settings!: EntityTable<Settings, 'id'>
   goals!: EntityTable<Goal, 'id'>
   checkpoints!: EntityTable<Checkpoint, 'id'>
   operations!: EntityTable<Operation, 'id'>
@@ -759,10 +806,67 @@ export class SusDb extends Dexie {
         await tx
           .table('windows')
           .toCollection()
-          .modify((w: DayWindow) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма окна версии 1–3, до переезда вместимости в ProfileWindow (v5)
+          .modify((w: any) => {
             // Грубая оценка на момент миграции — seed() перезаписывает
             // её точным значением сразу после открытия базы.
             w.capacityMin = Math.max(0, Math.round(minutesBetweenRaw(w.startsAt, w.endsAt) * 0.3))
+          })
+      })
+
+    /**
+     * Аддитивно: вертикальный срез становится вводимым, а не только
+     * отображаемым (см. задача 4). Новые таблицы profileWindows и
+     * settings; существующие индексы не трогаются.
+     *   - windows: startsAt/endsAt/blockedByDefault/capacityMin
+     *     удаляются из записей — окно обещает только idx (п. 1.3).
+     *     Старое глобальное capacityMin переносится в profileWindows
+     *     для всех пяти профилей как отправная точка — seed()
+     *     перезапишет её осмысленными per-профильными значениями
+     *     сразу после открытия базы;
+     *   - settings: одна запись-синглтон с energyCarryOps, засеянная
+     *     из LIMITS.energyCarryOps (п. 1.1);
+     *   - operations: instanceNote/energyTypeOverride — новые поля,
+     *     null у всех существующих операций.
+     */
+    this.version(5)
+      .stores({
+        profileWindows: '[profile+window], profile, window',
+        settings: 'id',
+      })
+      .upgrade(async (tx) => {
+        const profiles: DayProfile[] = ['буднидома', 'будниофис', 'выходные', 'отпуск', 'дистанция3']
+        const oldWindows = (await tx.table('windows').toArray()) as Array<
+          DayWindow & { capacityMin?: number }
+        >
+        for (const w of oldWindows) {
+          const oldCapacity = typeof w.capacityMin === 'number' ? w.capacityMin : 0
+          for (const profile of profiles) {
+            await tx.table('profileWindows').put({ profile, window: w.code, capacityMin: oldCapacity })
+          }
+        }
+        await tx
+          .table('windows')
+          .toCollection()
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма окна версий 1–4, до переезда вместимости в ProfileWindow
+          .modify((w: any) => {
+            delete w.startsAt
+            delete w.endsAt
+            delete w.blockedByDefault
+            delete w.capacityMin
+          })
+
+        await tx.table('settings').put({
+          id: 'singleton',
+          energyCarryOps: { физический: 1, умственный: 2, социальный: 1, сенсорный: 1 },
+        })
+
+        await tx
+          .table('operations')
+          .toCollection()
+          .modify((op: Operation) => {
+            op.instanceNote = null
+            op.energyTypeOverride = null
           })
       })
   }
@@ -809,5 +913,17 @@ export function assertProcStepDuration(op: Operation): void {
 export function assertPrecisionDuration(op: Operation): void {
   if (op.precision && op.durationMin === null) {
     throw new Error(`Операция ${op.id}: прецизионная операция должна иметь указанную длительность`)
+  }
+}
+
+/**
+ * Прецизионная операция по определению режим mk1 (см. Прецизионность.md,
+ * Энергия.md) — стоимость 0 у неё означает ошибочно поставленный
+ * признак, а не «время без энергии» (задача 4, п. 6.2). EnergyCost
+ * расширен до 0–3 для операций вообще, но не для этой комбинации.
+ */
+export function assertPrecisionEnergyCost(op: Operation): void {
+  if (op.precision && op.energyCost === 0) {
+    throw new Error(`Операция ${op.id}: у прецизионной операции стоимость не может быть нулевой`)
   }
 }

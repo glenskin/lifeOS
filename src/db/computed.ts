@@ -52,9 +52,19 @@ function operationTotalCost(op: Pick<Operation, 'energyCost'>, place: Place | nu
  * отмечается явно через Operation.effort, потому что усилие не
  * оставляет следа ни в виде операции, ни в месте (см. Энергия.md,
  * раздел «Почему физический нельзя вывести»).
+ *
+ * energyTypeOverride — последний фолбэк перед дефолтным «умственный»
+ * (см. задача 4, часть 4): каскад молчаливо сваливал в умственный всё
+ * нераспознанное, включая физически ощутимые дела вроде «приготовить
+ * рагу» — а умственный самый дефицитный тип. Приоритет правил 1–5 не
+ * меняется, override работает только когда ни одно из них не сработало.
+ *
+ * Известное ограничение (не чинится, задача 4, п. 4.3): сенсорный
+ * выводится только через место; если места не заполняются, сенсорный
+ * не возникает никогда — отдельного признака для него не заводим.
  */
 export function deriveEnergyType(
-  operation: Pick<Operation, 'kind' | 'effort'>,
+  operation: Pick<Operation, 'kind' | 'effort'> & { energyTypeOverride?: EnergyType | null },
   place: Place | null,
 ): EnergyType {
   if (operation.effort) return 'физический'
@@ -62,7 +72,30 @@ export function deriveEnergyType(
     return 'социальный'
   }
   if (place?.factors.includes('сенсорная перегрузка')) return 'сенсорный'
+  if (operation.energyTypeOverride) return operation.energyTypeOverride
   return 'умственный'
+}
+
+/**
+ * Верно только когда каскад в deriveEnergyType непременно свалится в
+ * дефолтное «умственный» — т.е. ни один из первых пяти признаков не
+ * сработал. Форма операции использует это, чтобы решить, спрашивать
+ * ли тип явно (см. задача 4, п. 4.1).
+ */
+export function cascadeFallsThrough(
+  operation: Pick<Operation, 'kind' | 'effort'>,
+  place: Place | null,
+): boolean {
+  if (operation.effort) return false
+  if (operation.kind === 'контакт' || place?.factors.includes('социальное напряжение')) return false
+  if (place?.factors.includes('сенсорная перегрузка')) return false
+  return true
+}
+
+/** Настройки переносимости — ввод пользователя (см. задача 4, п. 1.1), не догадка из LIMITS. */
+export async function getEnergyCarryOps(): Promise<Record<EnergyType, number>> {
+  const settings = await db.settings.get('singleton')
+  return settings?.energyCarryOps ?? LIMITS.energyCarryOps
 }
 
 /**
@@ -84,6 +117,7 @@ async function computeDayBudgetDetailed(
   const day = await db.days.get(onDate)
   const profile = day?.profile ?? 'буднидома'
   const state = day?.state ?? 'обычное'
+  const carryOps = await getEnergyCarryOps()
 
   const places = await db.places.toArray()
   const placeById = new Map(places.map((p) => [p.id, p]))
@@ -113,7 +147,7 @@ async function computeDayBudgetDetailed(
 
   return ENERGY_TYPES.map((type) => {
     const rawTotal = Math.round(
-      LIMITS.energyCarryOps[type] *
+      carryOps[type] *
         2 *
         LIMITS.dayProfileEnergyMultiplier[profile] *
         LIMITS.stateMultiplier[state][type],
@@ -173,14 +207,17 @@ export async function computeDayBudget(onDate: string): Promise<EnergyTypeBudget
    только на предупреждение, а не на отказ.
    ──────────────────────────────────────────────────────────── */
 
-/** Занятые окна будней — тот же список, что заполняет миграция v1 → v2. */
-const BUDNI_BLOCKED_WINDOWS: WindowCode[] = ['дорога_туда', 'работа', 'дорога_обратно']
-
 export interface WindowCapacity {
   code: WindowCode
   title: string
-  blocked: boolean
-  /** Всего минут в окне. */
+  idx: number
+  /**
+   * Свободная вместимость — то, что задал пользователь на пару
+   * (профиль, окно), а не длина интервала (см. задача 3, п. 4.2;
+   * задача 4, п. 1.2). Ноль — окна в сегодняшнем профиле нет:
+   * TodayPage такие не выводит (п. 1.3, п. 2.3), но эта функция
+   * отдаёт полный список — фильтрация показа не её забота.
+   */
   totalMin: number
   /** Сумма durationMin операций, у которых длительность известна. */
   plannedKnownMin: number
@@ -190,35 +227,43 @@ export interface WindowCapacity {
   unestimatedCount: number
 }
 
+/**
+ * Окна для профиля дня — с явной досортировкой по window.idx
+ * (см. задача 4, п. 2.1): вместимость приходит из ProfileWindow,
+ * чей собственный порядок строк — порядок создания, а не idx, и
+ * полагаться на порядок join-таблицы для вывода окон было ошибкой.
+ */
 export async function computeWindowCapacity(
   onDate: string,
   excludeOperationId?: string,
 ): Promise<WindowCapacity[]> {
-  const windows = await db.windows.orderBy('idx').toArray()
+  const windows = await db.windows.toArray()
   const day = await db.days.get(onDate)
-  const blockedWindows = day?.blockedWindows ?? BUDNI_BLOCKED_WINDOWS
+  const profile = day?.profile ?? 'буднидома'
+  const profileWindows = await db.profileWindows.where('profile').equals(profile).toArray()
+  const capacityByCode = new Map(profileWindows.map((pw) => [pw.window, pw.capacityMin]))
+
   const ops = (await db.operations.where('plannedFor').equals(onDate).toArray()).filter(
     (op) => op.id !== excludeOperationId,
   )
 
-  return windows.map((w) => {
-    const inWindow = ops.filter((op) => op.window === w.code)
-    const known = inWindow.filter((op) => op.durationMin !== null)
-    const unknown = inWindow.filter((op) => op.durationMin === null)
+  return windows
+    .map((w) => {
+      const inWindow = ops.filter((op) => op.window === w.code)
+      const known = inWindow.filter((op) => op.durationMin !== null)
+      const unknown = inWindow.filter((op) => op.durationMin === null)
 
-    return {
-      code: w.code,
-      title: w.title,
-      blocked: blockedWindows.includes(w.code),
-      // Свободная вместимость — то, что задал пользователь в настройках
-      // окна, а не длина интервала (см. задача 3, п. 4.2): рабочее окно
-      // длится 600 минут, но занято наймом почти целиком.
-      totalMin: w.capacityMin,
-      plannedKnownMin: known.reduce((sum, op) => sum + (op.durationMin ?? 0), 0),
-      plannedUnknownMin: unknown.length * LIMITS.defaultDurationMin,
-      unestimatedCount: unknown.length,
-    }
-  })
+      return {
+        code: w.code,
+        title: w.title,
+        idx: w.idx,
+        totalMin: capacityByCode.get(w.code) ?? 0,
+        plannedKnownMin: known.reduce((sum, op) => sum + (op.durationMin ?? 0), 0),
+        plannedUnknownMin: unknown.length * LIMITS.defaultDurationMin,
+        unestimatedCount: unknown.length,
+      }
+    })
+    .sort((a, b) => a.idx - b.idx)
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -261,8 +306,8 @@ export async function checkPlanCapacity(
   const capacity = capacities.find((c) => c.code === window)
   if (!capacity) throw new Error(`Неизвестное окно ${window}`)
 
-  if (capacity.blocked) {
-    return { ok: false, reason: `Окно «${capacity.title}» занято` }
+  if (capacity.totalMin === 0) {
+    return { ok: false, reason: `Окна «${capacity.title}» нет в сегодняшнем профиле` }
   }
 
   const knownDuration = op.durationMin ?? 0
@@ -312,6 +357,15 @@ export interface TodayOperation {
   /** Только у цикла — для свёртки по директиве (см. задача 3, п. 4.4). */
   cycleDirectiveId: number | null
   cycleTitle: string | null
+  available: boolean
+  /**
+   * Минут до доступности — только когда известен точный момент
+   * (предшественница выполнена, интервал тикает). null и при
+   * available=true, и когда предшественница ещё не выполнена вовсе —
+   * в последнем случае срок неизвестен, а не наступит скоро
+   * (см. задача 4, п. 2.5).
+   */
+  availableInMin: number | null
 }
 
 /**
@@ -336,11 +390,30 @@ export function isOperationAvailable(
 }
 
 /**
+ * Минут до готовности — null, если уже доступна или срок неизвестен
+ * (предшественница ещё не выполнена). Используется вместе с
+ * isOperationAvailable для строки «доступно через N мин» на «Сегодня».
+ */
+function minutesUntilAvailable(
+  op: Pick<Operation, 'afterId' | 'notBeforeMin'>,
+  predecessor: Pick<Operation, 'status' | 'doneAtTs'> | undefined,
+  now: Date,
+): number | null {
+  if (!op.afterId || !predecessor || predecessor.status !== 'выполнена') return null
+  if (!op.notBeforeMin || !predecessor.doneAtTs) return null
+  const readyAt = Date.parse(predecessor.doneAtTs) + op.notBeforeMin * 60_000
+  const remaining = Math.ceil((readyAt - now.getTime()) / 60_000)
+  return remaining > 0 ? remaining : null
+}
+
+/**
  * Операции дня для экрана «Сегодня» — цели и циклы вперемешку, с
  * пометкой источника. Видимость больше не зависит от tracked (см.
- * задача 3, п. 1.2/1.3) — цикл виден всегда. Зависимая операция,
- * которой ещё рано всплывать (см. isOperationAvailable), в список
- * не попадает вовсе.
+ * задача 3, п. 1.2/1.3) — цикл виден всегда. Недоступная зависимая
+ * операция тоже возвращается — просто помеченная available=false
+ * (см. задача 4, п. 2.5): раньше её прятали вовсе, а это занижало
+ * нужное время и завышало свободное — та же ошибка, из-за которой
+ * циклы вообще внесли в бюджет.
  */
 export async function listTodayOperations(onDate: string, now: Date = new Date()): Promise<TodayOperation[]> {
   const ops = await db.operations.where('plannedFor').equals(onDate).toArray()
@@ -371,21 +444,26 @@ export async function listTodayOperations(onDate: string, now: Date = new Date()
   const predecessorById = new Map(
     predecessors.filter((p): p is Operation => Boolean(p)).map((p) => [p.id, p]),
   )
-
-  const available = (op: Operation) =>
-    isOperationAvailable(op, op.afterId ? predecessorById.get(op.afterId) : undefined, now)
+  const predecessorOf = (op: Operation) => (op.afterId ? predecessorById.get(op.afterId) : undefined)
 
   const rows: TodayOperation[] = [
-    ...goalOps
-      .filter(available)
-      .map((operation) => ({ operation, source: 'цель' as const, cycleDirectiveId: null, cycleTitle: null })),
-    ...cycleOps.filter(available).map((operation) => {
+    ...goalOps.map((operation) => ({
+      operation,
+      source: 'цель' as const,
+      cycleDirectiveId: null,
+      cycleTitle: null,
+      available: isOperationAvailable(operation, predecessorOf(operation), now),
+      availableInMin: minutesUntilAvailable(operation, predecessorOf(operation), now),
+    })),
+    ...cycleOps.map((operation) => {
       const meta = cycleMeta.get(operation.id)
       return {
         operation,
         source: 'цикл' as const,
         cycleDirectiveId: meta?.directiveId ?? null,
         cycleTitle: meta?.title ?? null,
+        available: isOperationAvailable(operation, predecessorOf(operation), now),
+        availableInMin: minutesUntilAvailable(operation, predecessorOf(operation), now),
       }
     }),
   ]

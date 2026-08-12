@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/schema'
-import type { Influence, OperationKind, EnergyCost, WindowCode } from '../db/schema'
+import type { Influence, OperationKind, EnergyCost, EnergyType, WindowCode } from '../db/schema'
 import {
   createGoal,
   getGoal,
@@ -13,7 +13,7 @@ import {
   createOperation,
   listOperationsByCheckpoint,
 } from '../db/repo'
-import { checkPlanCapacity } from '../db/computed'
+import { checkPlanCapacity, cascadeFallsThrough, deriveEnergyType } from '../db/computed'
 
 const INFLUENCES: Influence[] = ['улучшение', 'поддержание', 'предотвращение']
 const KINDS: OperationKind[] = ['действие', 'контакт', 'ожидание']
@@ -28,8 +28,25 @@ const COST_LABELS: { cost: EnergyCost; label: string }[] = [
   { cost: 3, label: 'тяжело' },
   { cost: 0, label: 'ноль' },
 ]
+const ENERGY_TYPES: EnergyType[] = ['умственный', 'физический', 'социальный', 'сенсорный']
 
-const today = () => new Date().toISOString().slice(0, 10)
+/** Локальная календарная дата — не toISOString(): та смещается на разницу с UTC (см. задача 3, п. 0.1). */
+const today = () => {
+  const d = new Date()
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}-${mm}-${dd}`
+}
+
+/** Чистая арифметика по UTC-компонентам даты — без чтения локального часового пояса (см. п. 0.1). */
+function addDays(dateStr: string, n: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const date = new Date(Date.UTC(y, m - 1, d))
+  date.setUTCDate(date.getUTCDate() + n)
+  const mm = String(date.getUTCMonth() + 1).padStart(2, '0')
+  const dd = String(date.getUTCDate()).padStart(2, '0')
+  return `${date.getUTCFullYear()}-${mm}-${dd}`
+}
 
 export function GoalPage() {
   const { id } = useParams()
@@ -274,13 +291,25 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState<OperationKind>('действие')
   const [cost, setCost] = useState<EnergyCost>(2)
+  const [energyTypeOverride, setEnergyTypeOverride] = useState<EnergyType>('умственный')
   const [plannedFor, setPlannedFor] = useState('')
   const [windowCode, setWindowCode] = useState<WindowCode | ''>('')
   const [durationMin, setDurationMin] = useState('')
   const [precision, setPrecision] = useState(false)
   const [effort, setEffort] = useState(false)
+  const [afterId, setAfterId] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [warning, setWarning] = useState<string | null>(null)
+
+  // Каскад упадёт в дефолтное «умственный» — спрашиваем явно, пока
+  // стоимость не ноль (см. задача 4, п. 4.1). Место в этой форме не
+  // выбирается (см. п. 4.3 — известное ограничение), поэтому кандидат
+  // всегда null.
+  const asksType = cascadeFallsThrough({ kind, effort }, null) && cost !== 0
+  const resultingType = deriveEnergyType(
+    { kind, effort, energyTypeOverride: asksType ? energyTypeOverride : null },
+    null,
+  )
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -291,6 +320,23 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
     const plannedVal = plannedFor || null
     const windowVal = windowCode || null
     const durationVal = durationMin ? Number(durationMin) : null
+    const afterVal = afterId || null
+
+    // Зависимость задана — дата раньше предшественницы запрещена
+    // (см. задача 4, п. 5.3). Не задана — сравниваем с последней
+    // операцией в списке выше и только предупреждаем.
+    if (afterVal && plannedVal) {
+      const predecessor = ops?.find((o) => o.id === afterVal)
+      if (predecessor?.plannedFor && plannedVal < predecessor.plannedFor) {
+        setError(`Дата раньше, чем у «${predecessor.title}» (${predecessor.plannedFor}) — после неё нельзя`)
+        return
+      }
+    } else if (plannedVal && ops && ops.length > 0) {
+      const previous = ops[ops.length - 1]
+      if (previous.plannedFor && plannedVal < previous.plannedFor) {
+        setWarning(`Дата раньше, чем у предыдущей операции в списке — «${previous.title}» (${previous.plannedFor})`)
+      }
+    }
 
     try {
       let warn: string | undefined
@@ -316,10 +362,12 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
         precision,
         effort,
         microVersion: null,
-        afterId: null,
+        afterId: afterVal,
         notBeforeMin: null,
         templateOpId: null,
         overrideKind: 'нет',
+        instanceNote: null,
+        energyTypeOverride: asksType ? energyTypeOverride : null,
         tags: [],
         plannedFor: plannedVal,
         doneAt: null,
@@ -334,6 +382,7 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
       setDurationMin('')
       setPrecision(false)
       setEffort(false)
+      setAfterId('')
       setWarning(warn ?? null)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -363,7 +412,7 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
         </div>
       )}
 
-      <form onSubmit={submit} style={{ marginTop: 10, maxWidth: 520 }}>
+      <form onSubmit={submit} style={{ marginTop: 10, maxWidth: 560 }}>
         <div className="field">
           <label className="f-l" htmlFor={`op-title-${checkpointId}`}>
             Название
@@ -394,16 +443,49 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
             </select>
           </div>
           <div>
-            <label className="f-l" htmlFor={`op-date-${checkpointId}`}>
-              Дата
+            <label className="f-l" htmlFor={`op-after-${checkpointId}`}>
+              После операции
             </label>
-            <input
-              id={`op-date-${checkpointId}`}
-              type="date"
-              value={plannedFor}
-              onChange={(e) => setPlannedFor(e.target.value)}
-            />
+            <select
+              id={`op-after-${checkpointId}`}
+              value={afterId}
+              onChange={(e) => setAfterId(e.target.value)}
+            >
+              <option value="">не задана</option>
+              {ops?.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.title}
+                </option>
+              ))}
+            </select>
           </div>
+        </div>
+
+        <div className="field">
+          <span className="f-l">Дата</span>
+          <div style={{ display: 'flex', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+            <button type="button" className="btn" onClick={() => setPlannedFor(today())}>
+              сегодня
+            </button>
+            <button type="button" className="btn" onClick={() => setPlannedFor(addDays(today(), 1))}>
+              завтра
+            </button>
+            <button type="button" className="btn" onClick={() => setPlannedFor(addDays(today(), 3))}>
+              +3 дня
+            </button>
+            {plannedFor && (
+              <button type="button" className="btn" onClick={() => setPlannedFor('')}>
+                без даты
+              </button>
+            )}
+          </div>
+          <input
+            id={`op-date-${checkpointId}`}
+            type="date"
+            value={plannedFor}
+            onChange={(e) => setPlannedFor(e.target.value)}
+            style={{ maxWidth: 200 }}
+          />
         </div>
 
         <div className="field-row">
@@ -440,7 +522,7 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
 
         <div className="field">
           <span className="f-l">Сколько сил</span>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             {COST_LABELS.map(({ cost: c, label }) => (
               <button
                 key={c}
@@ -451,8 +533,33 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
                 {label}
               </button>
             ))}
+            <span className="mono" style={{ fontSize: 11, color: 'var(--dim-2)', marginLeft: 6 }}>
+              получится: {resultingType}
+            </span>
           </div>
         </div>
+
+        {asksType && (
+          <div className="field">
+            <span className="f-l">Какой тип энергии?</span>
+            <div className="note" style={{ marginBottom: 6 }}>
+              Ни один признак не подошёл сам — обычно это значит, что операция физически
+              ощутима, но усилие не отмечено. Если это не так, можно оставить умственный.
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {ENERGY_TYPES.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  className={`btn${energyTypeOverride === t ? ' p' : ''}`}
+                  onClick={() => setEnergyTypeOverride(t)}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="field" style={{ display: 'flex', gap: 16 }}>
           <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -465,7 +572,7 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
           </label>
         </div>
 
-        <button className="btn p" type="submit">
+        <button className="btn p" type="submit" disabled={!title.trim()}>
           Добавить операцию
         </button>
       </form>

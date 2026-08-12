@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from './schema'
 import type { Goal, Checkpoint, Operation, Place } from './schema'
-import { WINDOWS } from './seed'
+import { WINDOWS, PROFILE_WINDOWS } from './seed'
 import { createGoal, createCheckpoint, createOperation } from './repo'
 import { deriveEnergyType, canPlanOperation } from './computed'
 
@@ -20,9 +20,11 @@ beforeEach(async () => {
     db.operations.clear(),
     db.days.clear(),
     db.windows.clear(),
+    db.profileWindows.clear(),
     db.places.clear(),
   ])
   await db.windows.bulkPut(WINDOWS)
+  await db.profileWindows.bulkPut(PROFILE_WINDOWS)
 })
 
 function goalInput(overrides: Partial<Goal> = {}): Omit<Goal, 'id'> {
@@ -78,6 +80,8 @@ function operationInput(
     notBeforeMin: null,
     templateOpId: null,
     overrideKind: 'нет',
+    instanceNote: null,
+    energyTypeOverride: null,
     tags: [],
     plannedFor: null,
     doneAt: null,

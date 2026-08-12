@@ -60,6 +60,8 @@ async function populate(): Promise<void> {
     notBeforeMin: null,
     templateOpId: null,
     overrideKind: 'нет',
+    instanceNote: null,
+    energyTypeOverride: null,
     tags: ['одна-поездка'],
     plannedFor: '2026-03-10',
     doneAt: null,

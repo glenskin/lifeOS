@@ -164,6 +164,8 @@ describe('бюджет дня', () => {
       notBeforeMin: null,
       templateOpId: null,
       overrideKind: 'нет',
+      instanceNote: null,
+      energyTypeOverride: null,
       tags: [],
       plannedFor: onDate,
       doneAt: null,
@@ -190,6 +192,8 @@ describe('бюджет дня', () => {
       notBeforeMin: null,
       templateOpId: null,
       overrideKind: 'нет',
+      instanceNote: null,
+      energyTypeOverride: null,
       tags: [],
       plannedFor: onDate,
       doneAt: null,
@@ -285,6 +289,8 @@ describe('операция принадлежит ровно одному вла
         notBeforeMin: null,
         templateOpId: null,
         overrideKind: 'нет',
+      instanceNote: null,
+      energyTypeOverride: null,
         tags: [],
         plannedFor: null,
         doneAt: null,
@@ -318,6 +324,8 @@ describe('операция принадлежит ровно одному вла
         notBeforeMin: null,
         templateOpId: null,
         overrideKind: 'нет',
+      instanceNote: null,
+      energyTypeOverride: null,
         tags: [],
         plannedFor: null,
         doneAt: null,
@@ -350,6 +358,8 @@ describe('операция принадлежит ровно одному вла
       notBeforeMin: null,
       templateOpId: null,
       overrideKind: 'нет',
+      instanceNote: null,
+      energyTypeOverride: null,
       tags: [],
       plannedFor: null,
       doneAt: null,
@@ -362,5 +372,86 @@ describe('операция принадлежит ровно одному вла
     await expect(updateOperation(opId, { procStepId: 'шаг-1' })).rejects.toThrow()
     const op = await getOperation(opId)
     expect(op?.procStepId).toBeNull()
+  })
+})
+
+/* ────────────────────────────────────────────────────────────
+   Прецизионная операция не может стоить 0 (задача 4, п. 6.2):
+   EnergyCost расширен до 0–3 глобально (задача 3), но прецизионная
+   операция по определению режим mk1 — ноль там означает ошибочно
+   поставленный признак, а не «время без энергии».
+   ──────────────────────────────────────────────────────────── */
+
+describe('прецизионная операция не может стоить 0', () => {
+  it('создание с energyCost=0 отклоняется', async () => {
+    const goalId = await createGoal(goalInput())
+    const cpId = await createCheckpoint(checkpointInput(goalId))
+
+    await expect(
+      createOperation({
+        checkpointId: cpId,
+        cycleDayId: null,
+        procStepId: null,
+        placeId: null,
+        contactId: null,
+        code: 'op-prec',
+        title: 'Прецизионная',
+        kind: 'действие',
+        status: 'не_начата',
+        energyCost: 0,
+        precision: true,
+        effort: false,
+        microVersion: null,
+        afterId: null,
+        notBeforeMin: null,
+        templateOpId: null,
+        overrideKind: 'нет',
+        instanceNote: null,
+        energyTypeOverride: null,
+        tags: [],
+        plannedFor: null,
+        doneAt: null,
+        doneAtTs: null,
+        window: null,
+        durationMin: 30,
+        durationActualMin: null,
+      }),
+    ).rejects.toThrow()
+  })
+
+  it('понижение стоимости прецизионной операции до 0 отклоняется', async () => {
+    const goalId = await createGoal(goalInput())
+    const cpId = await createCheckpoint(checkpointInput(goalId))
+    const opId = await createOperation({
+      checkpointId: cpId,
+      cycleDayId: null,
+      procStepId: null,
+      placeId: null,
+      contactId: null,
+      code: 'op-prec-2',
+      title: 'Прецизионная',
+      kind: 'действие',
+      status: 'не_начата',
+      energyCost: 3,
+      precision: true,
+      effort: false,
+      microVersion: null,
+      afterId: null,
+      notBeforeMin: null,
+      templateOpId: null,
+      overrideKind: 'нет',
+      instanceNote: null,
+      energyTypeOverride: null,
+      tags: [],
+      plannedFor: null,
+      doneAt: null,
+      doneAtTs: null,
+      window: null,
+      durationMin: 30,
+      durationActualMin: null,
+    })
+
+    await expect(updateOperation(opId, { energyCost: 0 })).rejects.toThrow()
+    expect((await getOperation(opId))?.energyCost).toBe(3)
   })
 })

@@ -10,7 +10,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from './schema'
 import type { Goal, Checkpoint, Operation } from './schema'
-import { WINDOWS } from './seed'
+import { WINDOWS, PROFILE_WINDOWS } from './seed'
 import { createGoal, createCheckpoint, createOperation, updateOperation } from './repo'
 import { isOperationAvailable, listTodayOperations } from './computed'
 
@@ -21,8 +21,10 @@ beforeEach(async () => {
     db.operations.clear(),
     db.days.clear(),
     db.windows.clear(),
+    db.profileWindows.clear(),
   ])
   await db.windows.bulkPut(WINDOWS)
+  await db.profileWindows.bulkPut(PROFILE_WINDOWS)
 })
 
 function goalInput(overrides: Partial<Goal> = {}): Omit<Goal, 'id'> {
@@ -78,6 +80,8 @@ function operationInput(
     notBeforeMin: null,
     templateOpId: null,
     overrideKind: 'нет',
+    instanceNote: null,
+    energyTypeOverride: null,
     tags: [],
     plannedFor: null,
     doneAt: null,
@@ -129,8 +133,8 @@ describe('isOperationAvailable — ядро проверки, без обращ�
   })
 })
 
-describe('listTodayOperations — зависимая операция не всплывает в окне раньше срока', () => {
-  it('скрыта, пока предшественница не выполнена; появляется, когда интервал прошёл', async () => {
+describe('listTodayOperations — недоступная операция показывается, а не скрывается (задача 4, п. 2.5)', () => {
+  it('видна всегда; available и availableInMin отражают срок готовности', async () => {
     const cpId = await newCheckpointId()
     const onDate = '2026-08-12'
 
@@ -148,19 +152,27 @@ describe('listTodayOperations — зависимая операция не вс�
       }),
     )
 
-    // Предшественница ещё не выполнена — «Развесить» не видна вовсе.
+    // Предшественница ещё не выполнена — «Развесить» видна, но недоступна,
+    // срок неизвестен (не «скоро», а «пока неизвестно», см. п. 2.5).
     let rows = await listTodayOperations(onDate, new Date('2026-08-12T18:00:00Z'))
     expect(rows.map((r) => r.operation.id)).toContain(loadId)
-    expect(rows.map((r) => r.operation.id)).not.toContain(hangId)
+    let hang = rows.find((r) => r.operation.id === hangId)!
+    expect(hang.available).toBe(false)
+    expect(hang.availableInMin).toBeNull()
 
-    // Предшественница выполнена в 18:00 — до истечения интервала «Развесить» всё ещё не видна.
+    // Предшественница выполнена в 18:00 — до истечения интервала
+    // «Развесить» видна, недоступна, но срок уже известен.
     await updateOperation(loadId, { status: 'выполнена', doneAtTs: '2026-08-12T18:00:00.000Z' })
     rows = await listTodayOperations(onDate, new Date('2026-08-12T20:00:00Z')) // +120 мин
-    expect(rows.map((r) => r.operation.id)).not.toContain(hangId)
+    hang = rows.find((r) => r.operation.id === hangId)!
+    expect(hang.available).toBe(false)
+    expect(hang.availableInMin).toBe(60)
 
-    // Прошло 180 минут — «Развесить» всплывает.
+    // Прошло 180 минут — «Развесить» доступна.
     rows = await listTodayOperations(onDate, new Date('2026-08-12T21:00:00Z')) // +180 мин
-    expect(rows.map((r) => r.operation.id)).toContain(hangId)
+    hang = rows.find((r) => r.operation.id === hangId)!
+    expect(hang.available).toBe(true)
+    expect(hang.availableInMin).toBeNull()
   })
 
   it('updateOperation сам проставляет doneAtTs при переходе в «выполнена»', async () => {

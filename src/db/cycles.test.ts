@@ -10,12 +10,13 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db, LIMITS } from './schema'
 import type { Cycle, CycleOp, Day } from './schema'
-import { WINDOWS } from './seed'
+import { WINDOWS, PROFILE_WINDOWS } from './seed'
 import {
   createCycle,
   createCycleOp,
   ensureInstances,
   overrideInstanceOp,
+  overrideInstanceFields,
   markCycleInstanceSkipped,
   updateOperation,
 } from './repo'
@@ -30,8 +31,10 @@ beforeEach(async () => {
     db.operations.clear(),
     db.days.clear(),
     db.windows.clear(),
+    db.profileWindows.clear(),
   ])
   await db.windows.bulkPut(WINDOWS)
+  await db.profileWindows.bulkPut(PROFILE_WINDOWS)
 })
 
 function cycleInput(overrides: Partial<Cycle> = {}): Omit<Cycle, 'id'> {
@@ -461,5 +464,101 @@ describe('проверка на сиде (задача 1, «Данные для 
     expect(blocked.ok).toBe(false)
     expect(blocked.reason).toMatch(/физическ.*занят/i)
     expect(blocked.reason).toMatch(/Фитнес/)
+  })
+})
+
+describe('overrideInstanceFields — перегрузка длительности/стоимости/усилия/заметки (задача 4, часть 3)', () => {
+  it('меняет экземпляр, не шаблон — то же защитное правило, что у замены операции (п. 3.2)', async () => {
+    const cycleId = await createCycle(cycleInput())
+    const templateOpId = await createCycleOp(
+      cycleOpInput(cycleId, { title: 'Готовка', durationMin: 40, energyCost: 0, effort: false }),
+    )
+
+    const [instance] = await ensureInstances('2026-08-12')
+    const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
+
+    await overrideInstanceFields(instance.id, op.id, {
+      durationMin: 120,
+      energyCost: 1,
+      effort: true,
+      instanceNote: 'рагу',
+    })
+
+    const updated = await db.operations.get(op.id)
+    expect(updated?.durationMin).toBe(120)
+    expect(updated?.energyCost).toBe(1)
+    expect(updated?.effort).toBe(true)
+    expect(updated?.instanceNote).toBe('рагу')
+    expect(updated?.overrideKind).toBe('перегрузка')
+    expect(updated?.title).toBe('Готовка') // название не меняется, только цифры и заметка
+
+    const template = await db.cycleOps.get(templateOpId)
+    expect(template?.title).toBe('Готовка')
+    expect(template?.durationMin).toBe(40)
+    expect(template?.energyCost).toBe(0)
+    expect(template?.effort).toBe(false)
+  })
+
+  it('«вернуть как в шаблоне» откатывает перегрузку целиком (п. 3.3)', async () => {
+    const cycleId = await createCycle(cycleInput())
+    await createCycleOp(cycleOpInput(cycleId, { title: 'Готовка', durationMin: 40, energyCost: 0, effort: false }))
+
+    const [instance] = await ensureInstances('2026-08-12')
+    const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
+
+    await overrideInstanceFields(instance.id, op.id, {
+      durationMin: 120,
+      energyCost: 1,
+      effort: true,
+      instanceNote: 'рагу',
+    })
+    await overrideInstanceOp(instance.id, op.id, 'нет')
+
+    const reverted = await db.operations.get(op.id)
+    expect(reverted?.durationMin).toBe(40)
+    expect(reverted?.energyCost).toBe(0)
+    expect(reverted?.effort).toBe(false)
+    expect(reverted?.instanceNote).toBeNull()
+    expect(reverted?.overrideKind).toBe('нет')
+  })
+
+  it('три одинаковые перегрузки подряд ставят флаг, шаблон остаётся прежним (п. 3.5)', async () => {
+    const cycleId = await createCycle(cycleInput())
+    const templateOpId = await createCycleOp(
+      cycleOpInput(cycleId, { title: 'Готовка', durationMin: 40, energyCost: 0, effort: false }),
+    )
+
+    const dates = ['2026-08-12', '2026-08-13', '2026-08-14']
+    const flags: boolean[] = []
+    for (const onDate of dates) {
+      const [instance] = await ensureInstances(onDate)
+      const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
+      await overrideInstanceFields(instance.id, op.id, { durationMin: 120, energyCost: 1, effort: true })
+      const refreshed = await db.cycleInstances.get(instance.id)
+      flags.push(refreshed!.suggestTemplateChange)
+    }
+
+    expect(flags).toEqual([false, false, true])
+
+    const template = await db.cycleOps.get(templateOpId)
+    expect(template?.durationMin).toBe(40)
+    expect(template?.energyCost).toBe(0)
+  })
+
+  it('разные перегрузки подряд не копят счётчик', async () => {
+    const cycleId = await createCycle(cycleInput())
+    await createCycleOp(cycleOpInput(cycleId, { title: 'Готовка', durationMin: 40, energyCost: 0 }))
+
+    const durations = [90, 60, 90]
+    const dates = ['2026-08-12', '2026-08-13', '2026-08-14']
+    for (let i = 0; i < dates.length; i++) {
+      const [instance] = await ensureInstances(dates[i])
+      const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
+      await overrideInstanceFields(instance.id, op.id, { durationMin: durations[i], energyCost: 1, effort: true })
+    }
+
+    const last = (await ensureInstances('2026-08-14'))[0]
+    const refreshed = await db.cycleInstances.get(last.id)
+    expect(refreshed?.suggestTemplateChange).toBe(false)
   })
 })

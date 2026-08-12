@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { updateOperation, ensureInstances } from '../db/repo'
+import { updateOperation, ensureInstances, overrideInstanceOp, overrideInstanceFields } from '../db/repo'
 import {
   computeDayBudget,
   computeWindowCapacity,
@@ -10,7 +11,7 @@ import {
 } from '../db/computed'
 import type { TodayOperation } from '../db/computed'
 import { db } from '../db/schema'
-import type { Directive, EnergyType, Operation, Place, State } from '../db/schema'
+import type { Directive, EnergyCost, EnergyType, Operation, Place, State } from '../db/schema'
 
 /** Локальная календарная дата — не toISOString(): та смещается на разницу с UTC (см. задача 3, п. 0.1). */
 const today = () => {
@@ -38,12 +39,28 @@ const STATE_LABEL: Record<State, string> = {
 }
 const STATES: State[] = ['обычное', 'сниженныйтонус', 'болезнь', 'напределе']
 
+const COST_LABELS: { cost: EnergyCost; label: string }[] = [
+  { cost: 1, label: 'легко' },
+  { cost: 2, label: 'обычно' },
+  { cost: 3, label: 'тяжело' },
+  { cost: 0, label: 'ноль' },
+]
+
 function pluralDela(n: number): string {
   const mod10 = n % 10
   const mod100 = n % 100
   if (mod10 === 1 && mod100 !== 11) return 'дело'
   if ([2, 3, 4].includes(mod10) && ![12, 13, 14].includes(mod100)) return 'дела'
   return 'дел'
+}
+
+/** «доступно через 2 ч 40 мин» — по минутам из TodayOperation.availableInMin. */
+function formatWait(min: number): string {
+  const h = Math.floor(min / 60)
+  const m = min % 60
+  if (h === 0) return `${m} мин`
+  if (m === 0) return `${h} ч`
+  return `${h} ч ${m} мин`
 }
 
 interface DirectiveGroup {
@@ -53,7 +70,12 @@ interface DirectiveGroup {
   totalMin: number
 }
 
-/** Операции цели не сворачиваются никогда, независимо от директивы (см. задача 3, п. 4.4). */
+/**
+ * Операции цели не сворачиваются никогда, независимо от директивы
+ * (см. задача 3, п. 4.4). Группа из одной операции не сворачивает —
+ * выводится обычной строкой: свёртка ради одной строки добавляет
+ * строку вместо того, чтобы убрать (см. задача 4, п. 2.4).
+ */
 function groupByDirective(rows: TodayOperation[], directiveById: Map<number, Directive>) {
   const individual: TodayOperation[] = []
   const groups = new Map<number, DirectiveGroup>()
@@ -70,7 +92,12 @@ function groupByDirective(rows: TodayOperation[], directiveById: Map<number, Dir
       individual.push(row)
     }
   }
-  return { individual, groups: [...groups.values()] }
+  const realGroups: DirectiveGroup[] = []
+  for (const g of groups.values()) {
+    if (g.ops.length === 1) individual.push(g.ops[0])
+    else realGroups.push(g)
+  }
+  return { individual, groups: realGroups }
 }
 
 export function TodayPage() {
@@ -101,6 +128,8 @@ export function TodayPage() {
       return next
     })
   }
+
+  const [editingId, setEditingId] = useState<string | null>(null)
 
   async function toggleDone(op: Operation) {
     const done = op.status === 'выполнена'
@@ -153,13 +182,28 @@ export function TodayPage() {
                 </span>
               </div>
               {isOpen && g.ops.map((row) => (
-                <OperationRow key={row.operation.id} row={row} placeById={placeById} onToggle={toggleDone} indent />
+                <OperationRow
+                  key={row.operation.id}
+                  row={row}
+                  placeById={placeById}
+                  onToggle={toggleDone}
+                  indent
+                  editingId={editingId}
+                  setEditingId={setEditingId}
+                />
               ))}
             </div>
           )
         })}
         {individual.map((row) => (
-          <OperationRow key={row.operation.id} row={row} placeById={placeById} onToggle={toggleDone} />
+          <OperationRow
+            key={row.operation.id}
+            row={row}
+            placeById={placeById}
+            onToggle={toggleDone}
+            editingId={editingId}
+            setEditingId={setEditingId}
+          />
         ))}
       </>
     )
@@ -219,25 +263,24 @@ export function TodayPage() {
       )}
 
       <div className="card">
-        {windows?.map((w) => (
-          <div key={w.code}>
-            <div className="win-h">
-              {w.title}
-              <span className="r-end mono" style={{ fontSize: 11 }}>
-                {w.blocked ? (
-                  <span className="chip bad">занято</span>
-                ) : (
-                  <>
-                    {w.plannedKnownMin} / {w.totalMin} мин
+        {windows
+          ?.filter((w) => w.totalMin > 0 || (opsByWindow.get(w.code)?.length ?? 0) > 0)
+          .map((w) => {
+            const free = Math.max(0, w.totalMin - w.plannedKnownMin)
+            return (
+              <div key={w.code}>
+                <div className="win-h">
+                  {w.title}
+                  <span className="r-end mono" style={{ fontSize: 11 }}>
+                    {free} из {w.totalMin} мин свободно
                     {w.unestimatedCount > 0 && <span className="chip warn">+{w.unestimatedCount} без оценки</span>}
                     {w.plannedKnownMin > w.totalMin && <span className="chip bad">превышено</span>}
-                  </>
-                )}
-              </span>
-            </div>
-            {renderRows(opsByWindow.get(w.code) ?? [], w.code)}
-          </div>
-        ))}
+                  </span>
+                </div>
+                {renderRows(opsByWindow.get(w.code) ?? [], w.code)}
+              </div>
+            )
+          })}
       </div>
 
       {todayOps && todayOps.length === 0 && (
@@ -254,30 +297,149 @@ function OperationRow({
   placeById,
   onToggle,
   indent,
+  editingId,
+  setEditingId,
 }: {
   row: TodayOperation
   placeById: Map<string, Place>
   onToggle: (op: Operation) => void
   indent?: boolean
+  editingId: string | null
+  setEditingId: (id: string | null) => void
 }) {
   const op = row.operation
   const place = op.placeId ? (placeById.get(op.placeId) ?? null) : null
   const type = deriveEnergyType(op, place)
+  const isEditing = editingId === op.id
+  const changedOnToday = row.source === 'цикл' && op.overrideKind !== 'нет'
+
+  async function revert() {
+    if (!op.cycleDayId) return
+    await overrideInstanceOp(op.cycleDayId, op.id, 'нет')
+    setEditingId(null)
+  }
+
   return (
-    <div className="row" style={indent ? { paddingLeft: 20 } : undefined}>
-      <input
-        type="checkbox"
-        className="chk"
-        checked={op.status === 'выполнена'}
-        onChange={() => onToggle(op)}
-      />
-      {op.energyCost > 0 && <span className="e-dot" style={{ background: DOT_COLOR[type] }} />}
-      {op.title}
-      <span className="r-end">
-        <span className={`chip${row.source === 'цикл' ? ' on' : ''}`}>{row.source}</span>
-        {op.durationMin !== null && <span>{op.durationMin} мин</span>}
-        <span>{op.energyCost}</span>
-      </span>
+    <div>
+      <div className="row" style={indent ? { paddingLeft: 20 } : undefined}>
+        <input
+          type="checkbox"
+          className="chk"
+          checked={op.status === 'выполнена'}
+          disabled={!row.available}
+          onChange={() => onToggle(op)}
+        />
+        {op.energyCost > 0 && <span className="e-dot" style={{ background: DOT_COLOR[type] }} />}
+        <span style={row.available ? undefined : { color: 'var(--dim-2)' }}>
+          {op.title}
+          {op.instanceNote && <div className="r-sub">{op.instanceNote}</div>}
+        </span>
+        <span className="r-end">
+          {changedOnToday && <span className="chip warn">изменено на сегодня</span>}
+          {!row.available && (
+            <span className="chip">
+              {row.availableInMin !== null ? `доступно через ${formatWait(row.availableInMin)}` : 'недоступно'}
+            </span>
+          )}
+          <span className={`chip${row.source === 'цикл' ? ' on' : ''}`}>{row.source}</span>
+          {op.durationMin !== null && <span>{op.durationMin} мин</span>}
+          <span>{op.energyCost}</span>
+          {row.source === 'цикл' && (
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: '2px 8px', fontSize: 11 }}
+              onClick={() => setEditingId(isEditing ? null : op.id)}
+            >
+              {isEditing ? '×' : '✎'}
+            </button>
+          )}
+        </span>
+      </div>
+      {isEditing && (
+        <InstanceEditForm op={op} onDone={() => setEditingId(null)} onRevert={changedOnToday ? revert : undefined} />
+      )}
     </div>
+  )
+}
+
+function InstanceEditForm({
+  op,
+  onDone,
+  onRevert,
+}: {
+  op: Operation
+  onDone: () => void
+  onRevert?: () => void
+}) {
+  const [durationMin, setDurationMin] = useState(op.durationMin === null ? '' : String(op.durationMin))
+  const [cost, setCost] = useState<EnergyCost>(op.energyCost)
+  const [effort, setEffort] = useState(op.effort)
+  const [note, setNote] = useState(op.instanceNote ?? '')
+
+  async function save(e: FormEvent) {
+    e.preventDefault()
+    if (!op.cycleDayId) return
+    await overrideInstanceFields(op.cycleDayId, op.id, {
+      durationMin: durationMin === '' ? null : Number(durationMin),
+      energyCost: cost,
+      effort,
+      instanceNote: note.trim() || null,
+    })
+    onDone()
+  }
+
+  return (
+    <form
+      onSubmit={save}
+      style={{ padding: '8px 0 10px 20px', borderBottom: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}
+    >
+      <div className="field-row">
+        <div>
+          <label className="f-l">Сколько минут</label>
+          <input type="number" min={0} value={durationMin} onChange={(e) => setDurationMin(e.target.value)} />
+        </div>
+        <div>
+          <label className="f-l" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <input type="checkbox" checked={effort} onChange={(e) => setEffort(e.target.checked)} />
+            усилие
+          </label>
+        </div>
+      </div>
+      <div className="field">
+        <span className="f-l">Сколько сил</span>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {COST_LABELS.map(({ cost: c, label }) => (
+            <button
+              key={c}
+              type="button"
+              className={`btn${cost === c ? ' p' : ''}`}
+              onClick={() => setCost(c)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <label className="f-l">Заметка</label>
+        <input
+          type="text"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="переменный состав — «пол, санузел, раковина, пыль»"
+        />
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className="btn p" type="submit">
+          Сохранить
+        </button>
+        {onRevert && (
+          <button type="button" className="btn" onClick={onRevert}>
+            Вернуть как в шаблоне
+          </button>
+        )}
+      </div>
+    </form>
   )
 }

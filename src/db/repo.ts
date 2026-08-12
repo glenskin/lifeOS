@@ -10,8 +10,29 @@
  * дорожает в нём, не когда освобождает место или снижает нагрузку.
  */
 
-import { db, LIMITS, assertSingleOwner, assertProcStepDuration, assertPrecisionDuration } from './schema'
-import type { Goal, Checkpoint, Operation, Cycle, CycleOp, CycleInstance, OperationOverride } from './schema'
+import {
+  db,
+  LIMITS,
+  assertSingleOwner,
+  assertProcStepDuration,
+  assertPrecisionDuration,
+  assertPrecisionEnergyCost,
+} from './schema'
+import type {
+  Goal,
+  Checkpoint,
+  Operation,
+  Cycle,
+  CycleOp,
+  CycleInstance,
+  OperationOverride,
+  Directive,
+  DayWindow,
+  DayProfile,
+  WindowCode,
+  EnergyType,
+  EnergyCost,
+} from './schema'
 import { canAddGoal, checkPlanCapacity, shouldCheckPlanning, daysBetween } from './computed'
 
 /* ────────────────────────────────────────────────────────────
@@ -128,6 +149,7 @@ export async function createOperation(input: NewOperation): Promise<string> {
   assertSingleOwner(op)
   assertProcStepDuration(op)
   assertPrecisionDuration(op)
+  assertPrecisionEnergyCost(op)
   if (op.plannedFor !== null && op.window !== null) {
     const check = await checkPlanCapacity(op, op.plannedFor, op.window)
     if (!check.ok) throw new Error(check.reason)
@@ -176,6 +198,7 @@ export async function updateOperation(
   assertSingleOwner(merged)
   assertProcStepDuration(merged)
   assertPrecisionDuration(merged)
+  assertPrecisionEnergyCost(merged)
   if (
     shouldCheckPlanning(existing, finalChanges) &&
     merged.plannedFor !== null &&
@@ -338,6 +361,8 @@ async function ensureInstanceForCycle(cycle: Cycle, onDate: string): Promise<Cyc
           notBeforeMin: null,
           templateOpId: tOp.id,
           overrideKind: 'нет',
+          instanceNote: null,
+          energyTypeOverride: null,
           tags: [],
           plannedFor: onDate,
           doneAt: null,
@@ -393,15 +418,18 @@ export async function listCycleInstances(cycleId: string): Promise<CycleInstance
 }
 
 /**
- * Разовая перегрузка операции экземпляра. Меняет только экземпляр —
- * шаблон цикла (CycleOp) не трогается ни при каком override
+ * Разовая перегрузка операции экземпляра: заменить название, пропустить,
+ * сократить до микроверсии или вернуть как в шаблоне. Меняет только
+ * экземпляр — шаблон цикла (CycleOp) не трогается ни при каком override
  * (см. Циклы.md#Разовая_замена: «замена операции в цикле меняет
- * экземпляр дня, но не шаблон»).
+ * экземпляр дня, но не шаблон»). Перегрузка длительности/стоимости/
+ * усилия/заметки — отдельная функция, overrideInstanceFields
+ * (см. задача 4, часть 3): у неё свой критерий повтора.
  */
 export async function overrideInstanceOp(
   instanceId: string,
   opId: string,
-  override: OperationOverride,
+  override: Exclude<OperationOverride, 'перегрузка'>,
   newTitle?: string,
 ): Promise<void> {
   const instance = await db.cycleInstances.get(instanceId)
@@ -420,10 +448,20 @@ export async function overrideInstanceOp(
     changes.status = 'пропущена'
   } else if (override === 'микро') {
     changes.title = op.microVersion ?? op.title
-  } else {
+  } else if (override === 'нет') {
+    // «Вернуть как в шаблоне» — откатывает и текстовую замену, и
+    // перегрузку длительности/стоимости/усилия/заметки разом
+    // (см. задача 4, п. 3.3).
     if (op.templateOpId) {
       const template = await db.cycleOps.get(op.templateOpId)
-      if (template) changes.title = template.title
+      const cycle = await db.cycles.get(instance.cycleId)
+      if (template) {
+        changes.title = template.title
+        changes.durationMin = template.durationMin
+        changes.energyCost = template.energyCost
+        changes.effort = template.effort || (cycle?.physicalActivity ?? false)
+        changes.instanceNote = null
+      }
     }
     changes.status = op.status === 'пропущена' ? 'не_начата' : op.status
   }
@@ -431,19 +469,66 @@ export async function overrideInstanceOp(
   await db.operations.update(opId, changes)
 
   if (override === 'замена') {
-    await checkReplacementStreak(instance, { ...op, ...changes } as Operation, newTitle!)
+    await checkOverrideStreak(instance, { ...op, ...changes } as Operation, 'замена', (o) => o.title === newTitle)
   }
 }
 
+export interface InstanceFieldOverload {
+  durationMin?: number | null
+  energyCost?: EnergyCost
+  effort?: boolean
+  instanceNote?: string | null
+}
+
 /**
- * Одна и та же замена (templateOpId + название) три раза подряд —
- * не разовая подмена, а новая норма. Флаг только показывается в
- * обзоре, шаблон не меняет (см. Циклы.md).
+ * Перегрузка длительности/стоимости/усилия/заметки без смены названия
+ * (см. задача 4, часть 3): «Готовка» остаётся «Готовкой», просто
+ * сегодня варится рагу на 120 минут вместо обычных 40. Меняет только
+ * экземпляр — то же защитное правило, что у overrideInstanceOp.
  */
-async function checkReplacementStreak(
+export async function overrideInstanceFields(
+  instanceId: string,
+  opId: string,
+  fields: InstanceFieldOverload,
+): Promise<void> {
+  const instance = await db.cycleInstances.get(instanceId)
+  if (!instance) throw new Error(`Экземпляр ${instanceId} не найден`)
+  const op = await db.operations.get(opId)
+  if (!op) throw new Error(`Операция ${opId} не найдена`)
+  if (op.cycleDayId !== instanceId) {
+    throw new Error(`Операция ${opId} не принадлежит экземпляру ${instanceId}`)
+  }
+
+  const changes: Partial<Operation> = { ...fields, overrideKind: 'перегрузка' }
+  const merged = { ...op, ...changes } as Operation
+  assertPrecisionEnergyCost(merged)
+  await db.operations.update(opId, changes)
+
+  const signature = (o: Pick<Operation, 'durationMin' | 'energyCost' | 'effort'>) =>
+    `${o.durationMin}|${o.energyCost}|${o.effort}`
+  await checkOverrideStreak(
+    instance,
+    merged,
+    'перегрузка',
+    (o) => signature(o) === signature(merged),
+  )
+}
+
+/**
+ * Одна и та же перегрузка (по templateOpId + признаку сравнения) три
+ * раза подряд — не разовая подмена, а новая норма. Флаг только
+ * показывается в обзоре, шаблон не меняет (см. Циклы.md, задача 4,
+ * п. 3.5). Общий механизм для 'замена' (совпадает название) и
+ * 'перегрузка' (совпадают длительность/стоимость/усилие) — микроверсию
+ * сюда специально не включаем: у неё свой ограничитель («три
+ * микроверсии подряд — операция переоценена»), a peregruzka про разброс,
+ * не про сопротивление (см. Операции.md#Микроверсия).
+ */
+async function checkOverrideStreak(
   instance: CycleInstance,
   currentOp: Operation,
-  newTitle: string,
+  overrideKind: OperationOverride,
+  matches: (op: Operation) => boolean,
 ): Promise<void> {
   if (!currentOp.templateOpId) return
 
@@ -461,7 +546,7 @@ async function checkReplacementStreak(
             .equals(inst.id)
             .filter((o) => o.templateOpId === currentOp.templateOpId)
             .first()
-    if (candidate && candidate.overrideKind === 'замена' && candidate.title === newTitle) {
+    if (candidate && candidate.overrideKind === overrideKind && matches(candidate)) {
       streak++
     } else {
       break
@@ -497,4 +582,104 @@ export async function markCycleInstanceSkipped(instanceId: string): Promise<void
   if (streak >= LIMITS.cycleChainBreakSkips) {
     await db.cycles.update(instance.cycleId, { paused: true })
   }
+}
+
+/**
+ * «По случаю» не порождается по расписанию вовсе (см. cycleAppliesToDate) —
+ * единственный способ получить экземпляр такого цикла на дату — явный
+ * вызов пользователя (см. задача 4, п. 6.3). На паузе, как и для
+ * остальных форм, экземпляр не создаётся.
+ */
+export async function triggerOccasionInstance(cycleId: string, onDate: string): Promise<CycleInstance> {
+  const cycle = await db.cycles.get(cycleId)
+  if (!cycle) throw new Error(`Цикл ${cycleId} не найден`)
+  if (cycle.paused) throw new Error(`Цикл ${cycleId} на паузе`)
+  return ensureInstanceForCycle(cycle, onDate)
+}
+
+export async function updateCycle(id: string, changes: Partial<Omit<Cycle, 'id'>>): Promise<void> {
+  const count = await db.cycles.update(id, changes)
+  if (count === 0) throw new Error(`Цикл ${id} не найден`)
+}
+
+/** Удаляет цикл вместе с шаблонными операциями. Экземпляры и их операции — история, не трогаются. */
+export async function deleteCycle(id: string): Promise<void> {
+  await db.transaction('rw', db.cycles, db.cycleOps, async () => {
+    await db.cycleOps.where('cycleId').equals(id).delete()
+    await db.cycles.delete(id)
+  })
+}
+
+export async function updateCycleOp(id: string, changes: Partial<Omit<CycleOp, 'id'>>): Promise<void> {
+  const count = await db.cycleOps.update(id, changes)
+  if (count === 0) throw new Error(`Операция шаблона ${id} не найдена`)
+}
+
+export async function deleteCycleOp(id: string): Promise<void> {
+  await db.cycleOps.delete(id)
+}
+
+/* ────────────────────────────────────────────────────────────
+   Директивы — только чтение/правка флага свёртки отсюда
+   (см. задача 4, п. 1.5: отдельного экрана директив не заводим).
+   ──────────────────────────────────────────────────────────── */
+
+export async function listDirectives(): Promise<Directive[]> {
+  return db.directives.toArray()
+}
+
+export async function updateDirective(id: number, changes: Partial<Omit<Directive, 'id'>>): Promise<void> {
+  const count = await db.directives.update(id, changes)
+  if (count === 0) throw new Error(`Директива ${id} не найдена`)
+}
+
+/* ────────────────────────────────────────────────────────────
+   Окна и их вместимость по профилям (см. задача 4, часть 1.2/1.3).
+   Вместимость — свойство пары (профиль, окно), не окна самого по
+   себе: одно и то же окно в разных профилях вмещает разное.
+   ──────────────────────────────────────────────────────────── */
+
+export async function listWindows(): Promise<DayWindow[]> {
+  return db.windows.orderBy('idx').toArray()
+}
+
+export async function createWindow(input: DayWindow): Promise<WindowCode> {
+  await db.windows.add(input)
+  return input.code
+}
+
+export async function updateWindow(code: WindowCode, changes: Partial<Omit<DayWindow, 'code'>>): Promise<void> {
+  const count = await db.windows.update(code, changes)
+  if (count === 0) throw new Error(`Окно ${code} не найдено`)
+}
+
+/** Удаляет окно вместе с его вместимостью во всех профилях. */
+export async function deleteWindow(code: WindowCode): Promise<void> {
+  await db.transaction('rw', db.windows, db.profileWindows, async () => {
+    await db.profileWindows.where('window').equals(code).delete()
+    await db.windows.delete(code)
+  })
+}
+
+export async function listProfileWindows(profile: DayProfile) {
+  return db.profileWindows.where('profile').equals(profile).toArray()
+}
+
+/** capacityMin = 0 равносильно отсутствию записи — окно в этом профиле не показывается (см. п. 1.3, п. 2.3). */
+export async function setProfileWindowCapacity(
+  profile: DayProfile,
+  window: WindowCode,
+  capacityMin: number,
+): Promise<void> {
+  await db.profileWindows.put({ profile, window, capacityMin: Math.max(0, capacityMin) })
+}
+
+/* ────────────────────────────────────────────────────────────
+   Переносимость по типам — ввод пользователя (см. задача 4, п. 1.1),
+   settings.energyCarryOps — единственный источник для computeDayBudget
+   (getEnergyCarryOps в computed.ts).
+   ──────────────────────────────────────────────────────────── */
+
+export async function updateEnergyCarryOps(values: Record<EnergyType, number>): Promise<void> {
+  await db.settings.put({ id: 'singleton', energyCarryOps: values })
 }
