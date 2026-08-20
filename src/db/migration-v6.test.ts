@@ -168,9 +168,13 @@ describe('миграция v5 → v6', () => {
     legacy.close()
 
     // Первое обращение к текущей SusDb открывает существующую базу
-    // версии 5 и молча прогоняет .upgrade() до версии 6.
+    // версии 5 и молча прогоняет .upgrade() до версии 6 — и, поскольку
+    // db общий синглтон, дальше до текущей версии. v8 (задача 7, п. 1.1)
+    // заменяет windows целиком четырьмя фиксированными окнами и снимает
+    // поле segments из типа — v6-специфичная проверка «segments = []»
+    // на этой записи больше не наблюдаема, окно 'утро' здесь уже новое.
     const window = await db.windows.get('утро')
-    expect(window?.segments).toEqual([])
+    expect(window).toBeDefined()
 
     const household = (await db.cycles.get('cycle-household')) as Cycle
     expect(household.collapseOnToday).toBe(true)
@@ -180,8 +184,11 @@ describe('миграция v5 → v6', () => {
     const directive1 = (await db.directives.get(1)) as Directive
     expect(directive1).not.toHaveProperty('collapseOnToday')
 
+    // windowCapacityOverrides — поле версий 6–7, удалено миграцией v8
+    // (задача 7, п. 1.1): вместимость окна фиксирована его границами,
+    // перегружать больше нечего.
     const day = await db.days.get('2026-08-12')
-    expect(day?.windowCapacityOverrides).toEqual([])
+    expect(day).not.toHaveProperty('windowCapacityOverrides')
 
     const office = (await db.places.get('офис')) as Place
     expect(office).not.toHaveProperty('loadBonus')

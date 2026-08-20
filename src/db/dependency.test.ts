@@ -10,7 +10,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from './schema'
 import type { Goal, Checkpoint, Operation } from './schema'
-import { WINDOWS, PROFILE_WINDOWS } from './seed'
+import { WINDOWS } from './seed'
 import { createGoal, createCheckpoint, createOperation, updateOperation } from './repo'
 import { isOperationAvailable, listTodayOperations } from './computed'
 
@@ -21,15 +21,14 @@ beforeEach(async () => {
     db.operations.clear(),
     db.days.clear(),
     db.windows.clear(),
-    db.profileWindows.clear(),
   ])
   await db.windows.bulkPut(WINDOWS)
-  await db.profileWindows.bulkPut(PROFILE_WINDOWS)
 })
 
 function goalInput(overrides: Partial<Goal> = {}): Omit<Goal, 'id'> {
   return {
     directiveId: 1,
+    zoneId: null,
     title: 'Тестовая цель',
     essence: '',
     status: 'планируется',
@@ -66,6 +65,7 @@ function operationInput(
     checkpointId,
     cycleDayId: null,
     procStepId: null,
+    zoneId: null,
     placeId: null,
     contactId: null,
     code: 'op-1',

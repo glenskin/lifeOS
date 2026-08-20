@@ -36,6 +36,7 @@ beforeEach(async () => {
 function goalInput(overrides: Partial<Goal> = {}): Omit<Goal, 'id'> {
   return {
     directiveId: 1,
+    zoneId: null,
     title: 'Тестовая цель',
     essence: '',
     status: 'планируется',
@@ -140,7 +141,6 @@ describe('бюджет дня', () => {
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
-      windowCapacityOverrides: [],
     }
     await db.days.put(day)
 
@@ -151,6 +151,7 @@ describe('бюджет дня', () => {
       checkpointId: cpId,
       cycleDayId: null,
       procStepId: null,
+      zoneId: null,
       placeId: null,
       contactId: null,
       code: 'op-1',
@@ -179,6 +180,7 @@ describe('бюджет дня', () => {
       checkpointId: cpId,
       cycleDayId: null,
       procStepId: null,
+      zoneId: null,
       placeId: null,
       contactId: null,
       code: 'op-2',
@@ -209,7 +211,7 @@ describe('бюджет дня', () => {
     // план уже превышает пул.
     const budget = await computeDayBudget(onDate)
     const mental = budget.find((t) => t.type === 'умственный')!
-    expect(mental.byGoals).toBeGreaterThan(mental.total)
+    expect(mental.planned.byGoals).toBeGreaterThan(mental.total)
 
     // Несмотря на превышение, отметить уже запланированную операцию
     // выполненной ничто не мешает — правило запрещает блокировать
@@ -232,14 +234,14 @@ describe('циклы: шаблон и экземпляр дня', () => {
   it('замена операции в цикле меняет экземпляр дня, но не шаблон', async () => {
     const cycleId = await createCycle({
       directiveId: 1,
+      zoneId: 'zone-test',
       code: 'т',
       title: 'Тестовый цикл',
-      periodicity: { kind: 'ежедневно' },
+      periodicity: { kind: 'без_ограничения' },
       window: null,
       dependsOnCycleId: null,
       tracked: true,
       placeId: null,
-      physicalActivity: false,
       paused: false,
       collapseOnToday: false,
       profiles: [],
@@ -254,6 +256,7 @@ describe('циклы: шаблон и экземпляр дня', () => {
       durationMin: null,
       idx: 0,
       window: null,
+      placeId: null,
     })
 
     const [instance] = await ensureInstances('2026-05-01')
@@ -279,6 +282,7 @@ describe('операция принадлежит ровно одному вла
         checkpointId: null,
         cycleDayId: null,
         procStepId: null,
+        zoneId: null,
         placeId: null,
         contactId: null,
         code: 'op-x',
@@ -314,6 +318,7 @@ describe('операция принадлежит ровно одному вла
         checkpointId: cpId,
         cycleDayId: 'день-1',
         procStepId: null,
+        zoneId: null,
         placeId: null,
         contactId: null,
         code: 'op-y',
@@ -341,6 +346,75 @@ describe('операция принадлежит ровно одному вла
     ).rejects.toThrow()
   })
 
+  it('зона — четвёртый владелец: операция только с zoneId создаётся (задача 9, часть 3)', async () => {
+    const opId = await createOperation({
+      checkpointId: null,
+      cycleDayId: null,
+      procStepId: null,
+      zoneId: 'zone-test',
+      placeId: null,
+      contactId: null,
+      code: 'op-zone',
+      title: 'Разовая операция',
+      kind: 'действие',
+      status: 'не_начата',
+      energyCost: 1,
+      precision: false,
+      effort: false,
+      microVersion: null,
+      afterId: null,
+      notBeforeMin: null,
+      templateOpId: null,
+      overrideKind: 'нет',
+      instanceNote: null,
+      energyTypeOverride: null,
+      tags: [],
+      plannedFor: null,
+      doneAt: null,
+      doneAtTs: null,
+      window: null,
+      durationMin: null,
+      durationActualMin: null,
+    })
+    expect((await getOperation(opId))?.zoneId).toBe('zone-test')
+  })
+
+  it('зона вместе с чек-поинтом — тоже два владельца, отклоняется', async () => {
+    const goalId = await createGoal(goalInput())
+    const cpId = await createCheckpoint(checkpointInput(goalId))
+    await expect(
+      createOperation({
+        checkpointId: cpId,
+        cycleDayId: null,
+        procStepId: null,
+        zoneId: 'zone-test',
+        placeId: null,
+        contactId: null,
+        code: 'op-both',
+        title: 'Два владельца через зону',
+        kind: 'действие',
+        status: 'не_начата',
+        energyCost: 1,
+        precision: false,
+        effort: false,
+        microVersion: null,
+        afterId: null,
+        notBeforeMin: null,
+        templateOpId: null,
+        overrideKind: 'нет',
+        instanceNote: null,
+        energyTypeOverride: null,
+        tags: [],
+        plannedFor: null,
+        doneAt: null,
+        doneAtTs: null,
+        window: null,
+        durationMin: null,
+        durationActualMin: null,
+      }),
+    ).rejects.toThrow()
+  })
+
   it('обновление, добавляющее второго владельца, отклоняется', async () => {
     const goalId = await createGoal(goalInput())
     const cpId = await createCheckpoint(checkpointInput(goalId))
@@ -348,6 +422,7 @@ describe('операция принадлежит ровно одному вла
       checkpointId: cpId,
       cycleDayId: null,
       procStepId: null,
+      zoneId: null,
       placeId: null,
       contactId: null,
       code: 'op-z',
@@ -396,6 +471,7 @@ describe('прецизионная операция не может стоить
         checkpointId: cpId,
         cycleDayId: null,
         procStepId: null,
+        zoneId: null,
         placeId: null,
         contactId: null,
         code: 'op-prec',
@@ -430,6 +506,7 @@ describe('прецизионная операция не может стоить
       checkpointId: cpId,
       cycleDayId: null,
       procStepId: null,
+      zoneId: null,
       placeId: null,
       contactId: null,
       code: 'op-prec-2',

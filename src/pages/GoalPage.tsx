@@ -12,9 +12,12 @@ import {
   listCheckpointsByGoal,
   createOperation,
   listOperationsByCheckpoint,
+  listWindows,
 } from '../db/repo'
-import { checkPlanCapacity, cascadeFallsThrough, deriveEnergyType } from '../db/computed'
-import { localToday as today } from '../db/date'
+import { checkPlanCapacity, cascadeFallsThrough, deriveEnergyType, systemToday } from '../db/computed'
+import { localToday } from '../db/date'
+import { QuickDateField } from './QuickDateField'
+import { addDays, addMonths } from './dateUtils'
 
 const INFLUENCES: Influence[] = ['улучшение', 'поддержание', 'предотвращение']
 const KINDS: OperationKind[] = ['действие', 'контакт', 'ожидание']
@@ -31,16 +34,6 @@ const COST_LABELS: { cost: EnergyCost; label: string }[] = [
 ]
 const ENERGY_TYPES: EnergyType[] = ['умственный', 'физический', 'социальный']
 
-/** Чистая арифметика по UTC-компонентам даты — без чтения локального часового пояса (см. п. 0.1). */
-function addDays(dateStr: string, n: number): string {
-  const [y, m, d] = dateStr.split('-').map(Number)
-  const date = new Date(Date.UTC(y, m - 1, d))
-  date.setUTCDate(date.getUTCDate() + n)
-  const mm = String(date.getUTCMonth() + 1).padStart(2, '0')
-  const dd = String(date.getUTCDate()).padStart(2, '0')
-  return `${date.getUTCFullYear()}-${mm}-${dd}`
-}
-
 export function GoalPage() {
   const { id } = useParams()
   return id ? <GoalDetail id={id} /> : <GoalListAndCreate />
@@ -50,11 +43,15 @@ function GoalListAndCreate() {
   const navigate = useNavigate()
   const goals = useLiveQuery(() => listGoals(), [])
   const directives = useLiveQuery(() => db.directives.toArray(), [])
+  const zones = useLiveQuery(() => db.zones.toArray(), [])
 
   const [title, setTitle] = useState('')
   const [directiveId, setDirectiveId] = useState<number | ''>('')
+  const [zoneId, setZoneId] = useState('')
   const [influence, setInfluence] = useState<Influence>('улучшение')
   const [error, setError] = useState<string | null>(null)
+
+  const availableZones = (zones ?? []).filter((z) => z.directiveId === directiveId)
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -63,6 +60,7 @@ function GoalListAndCreate() {
     try {
       const id = await createGoal({
         directiveId,
+        zoneId: zoneId || null,
         title: title.trim(),
         essence: '',
         status: 'планируется',
@@ -72,7 +70,7 @@ function GoalListAndCreate() {
         startDeadline: null,
         reconStopRule: null,
         killCriteria: null,
-        createdAt: today(),
+        createdAt: localToday(),
         closedAt: null,
         closeReason: null,
       })
@@ -130,7 +128,10 @@ function GoalListAndCreate() {
               <select
                 id="g-directive"
                 value={directiveId}
-                onChange={(e) => setDirectiveId(Number(e.target.value))}
+                onChange={(e) => {
+                  setDirectiveId(Number(e.target.value))
+                  setZoneId('')
+                }}
               >
                 <option value="" disabled>
                   Выбрать
@@ -138,6 +139,26 @@ function GoalListAndCreate() {
                 {directives?.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="f-l" htmlFor="g-zone">
+                Зона
+              </label>
+              <select
+                id="g-zone"
+                value={zoneId}
+                onChange={(e) => setZoneId(e.target.value)}
+                disabled={directiveId === ''}
+              >
+                <option value="">
+                  {directiveId === '' ? 'сначала директива' : availableZones.length ? 'не выбрана' : 'зон нет'}
+                </option>
+                {availableZones.map((z) => (
+                  <option key={z.id} value={z.id}>
+                    {z.name}
                   </option>
                 ))}
               </select>
@@ -180,6 +201,8 @@ function GoalDetail({ id }: { id: string }) {
     () => (directiveId ? db.directives.get(directiveId) : undefined),
     [directiveId],
   )
+  const zoneId = goal?.zoneId
+  const zone = useLiveQuery(() => (zoneId ? db.zones.get(zoneId) : undefined), [zoneId])
 
   if (!goal) {
     return (
@@ -198,6 +221,7 @@ function GoalDetail({ id }: { id: string }) {
           <div className="sub">{directive?.name ?? '…'}</div>
           <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
             <span className="chip on">{goal.influence}</span>
+            {zone && <span className="chip">{zone.name}</span>}
           </div>
         </div>
       </div>
@@ -209,6 +233,8 @@ function GoalDetail({ id }: { id: string }) {
 
 function CheckpointsCard({ goalId }: { goalId: string }) {
   const checkpoints = useLiveQuery(() => listCheckpointsByGoal(goalId), [goalId])
+  const systemDate = useLiveQuery(() => systemToday(), [])
+  const today = () => systemDate ?? localToday()
   const [title, setTitle] = useState('')
   const [plannedAt, setPlannedAt] = useState('')
 
@@ -251,26 +277,33 @@ function CheckpointsCard({ goalId }: { goalId: string }) {
       )}
 
       <form onSubmit={submit} style={{ marginTop: 12 }}>
-        <div className="field-row">
-          <div>
-            <label className="f-l" htmlFor="cp-title">
-              Результат
-            </label>
-            <input id="cp-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} />
-          </div>
-          <div>
-            <label className="f-l" htmlFor="cp-planned">
-              План
-            </label>
-            <input
-              id="cp-planned"
-              type="date"
-              value={plannedAt}
-              onChange={(e) => setPlannedAt(e.target.value)}
-            />
-          </div>
+        <div className="field">
+          <label className="f-l" htmlFor="cp-title">
+            Результат
+          </label>
+          <input
+            id="cp-title"
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Одна фраза: что считается достижением"
+          />
         </div>
-        <button className="btn" type="submit">
+        <div className="field">
+          <span className="f-l">План</span>
+          {/* Горизонт чек-поинта — недели и месяцы, не «завтра» (задача 8, п. 3.1). */}
+          <QuickDateField
+            value={plannedAt}
+            onChange={setPlannedAt}
+            options={[
+              { label: '+1 неделя', value: addDays(today(), 7) },
+              { label: '+2 недели', value: addDays(today(), 14) },
+              { label: '+1 месяц', value: addMonths(today(), 1) },
+            ]}
+          />
+        </div>
+        {/* Пустой результат — незаформированный чек-поинт (задача 8, п. 3.2/3.3, см. Чек_поинты.md). */}
+        <button className="btn" type="submit" disabled={!title.trim()}>
           Добавить чек-поинт
         </button>
       </form>
@@ -280,8 +313,13 @@ function CheckpointsCard({ goalId }: { goalId: string }) {
 
 function OperationsBlock({ checkpointId }: { checkpointId: string }) {
   const ops = useLiveQuery(() => listOperationsByCheckpoint(checkpointId), [checkpointId])
-  const windows = useLiveQuery(() => db.windows.orderBy('idx').toArray(), [])
+  const windows = useLiveQuery(() => listWindows(), [])
   const places = useLiveQuery(() => db.places.toArray(), [])
+  // Кнопки «сегодня»/«завтра» ставят plannedFor на день системы, не
+  // календарный (задача 7, п. 1.6) — иначе в час ночи операция попадёт
+  // не на тот день, что покажет «Сегодня».
+  const systemDate = useLiveQuery(() => systemToday(), [])
+  const today = () => systemDate ?? localToday()
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState<OperationKind>('действие')
   const [cost, setCost] = useState<EnergyCost>(2)
@@ -291,21 +329,28 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
   const [placeId, setPlaceId] = useState('')
   const [durationMin, setDurationMin] = useState('')
   const [precision, setPrecision] = useState(false)
-  const [effort, setEffort] = useState(false)
   const [afterId, setAfterId] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [warning, setWarning] = useState<string | null>(null)
+  // + параметры (задача 8, п. 2.1): вид, после операции, место, сколько
+  // сил, тип энергии, прецизионная — всё, кроме названия/даты/окна/
+  // длительности, спрятано за раскрытием. Длительность остаётся на
+  // первом уровне — на ней держится весь расчёт свободного времени.
+  const [showMore, setShowMore] = useState(false)
 
   // Без выбора места бейджи модификатора (в т.ч. дороги) не появлялись
   // ни разу — сенсорный больше не тип, а надбавка от factors места
   // (см. Энергия.md#СЕНСОРНАЯ_НАГРУЗКА, задача 6, часть 3.2).
   const place = places?.find((p) => p.id === placeId) ?? null
 
+  // Усилие в этой форме больше не вводится руками (задача 8, п. 2.5) —
+  // остаётся в схеме и в каскаде, но здесь всегда false: три кнопки
+  // типа энергии делают то же понятнее, чем дублирующая галочка.
   // Каскад упадёт в дефолтное «умственный» — спрашиваем явно, пока
   // стоимость не ноль (см. задача 4, п. 4.1).
-  const asksType = cascadeFallsThrough({ kind, effort }, place) && cost !== 0
+  const asksType = cascadeFallsThrough({ kind, effort: false }, place) && cost !== 0
   const resultingType = deriveEnergyType(
-    { kind, effort, energyTypeOverride: asksType ? energyTypeOverride : null },
+    { kind, effort: false, energyTypeOverride: asksType ? energyTypeOverride : null },
     place,
   )
 
@@ -341,7 +386,7 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
       let warn: string | undefined
       if (plannedVal && windowVal) {
         const check = await checkPlanCapacity(
-          { energyCost: cost, durationMin: durationVal, kind, effort, placeId: placeVal, cycleDayId: null },
+          { energyCost: cost, durationMin: durationVal, kind, effort: false, placeId: placeVal, cycleDayId: null },
           plannedVal,
           windowVal,
         )
@@ -351,6 +396,7 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
         checkpointId,
         cycleDayId: null,
         procStepId: null,
+        zoneId: null,
         placeId: placeVal,
         contactId: null,
         code: title.trim().slice(0, 2).toUpperCase(),
@@ -359,7 +405,7 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
         status: 'не_начата',
         energyCost: cost,
         precision,
-        effort,
+        effort: false,
         microVersion: null,
         afterId: afterVal,
         notBeforeMin: null,
@@ -381,7 +427,6 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
       setPlaceId('')
       setDurationMin('')
       setPrecision(false)
-      setEffort(false)
       setAfterId('')
       setWarning(warn ?? null)
     } catch (err) {
@@ -414,6 +459,11 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
       )}
 
       <form onSubmit={submit} style={{ marginTop: 10, maxWidth: 560 }}>
+        {/* Всегда видно: название · дата · окно · сколько минут (задача 8,
+            п. 2.1). Длительность остаётся на первом уровне — на ней стоит
+            весь расчёт свободного времени, без неё день выглядит свободнее,
+            чем есть. Горизонтальный ряд из четырёх контролов сюда не
+            возвращаем (п. 2.3) — раскрытие снимает высоту, не ширину. */}
         <div className="field">
           <label className="f-l" htmlFor={`op-title-${checkpointId}`}>
             Название
@@ -426,66 +476,16 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
           />
         </div>
 
-        <div className="field-row">
-          <div>
-            <label className="f-l" htmlFor={`op-kind-${checkpointId}`}>
-              Вид
-            </label>
-            <select
-              id={`op-kind-${checkpointId}`}
-              value={kind}
-              onChange={(e) => setKind(e.target.value as OperationKind)}
-            >
-              {KINDS.map((k) => (
-                <option key={k} value={k}>
-                  {k}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="f-l" htmlFor={`op-after-${checkpointId}`}>
-              После операции
-            </label>
-            <select
-              id={`op-after-${checkpointId}`}
-              value={afterId}
-              onChange={(e) => setAfterId(e.target.value)}
-            >
-              <option value="">не задана</option>
-              {ops?.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.title}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
         <div className="field">
           <span className="f-l">Дата</span>
-          <div style={{ display: 'flex', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
-            <button type="button" className="btn" onClick={() => setPlannedFor(today())}>
-              сегодня
-            </button>
-            <button type="button" className="btn" onClick={() => setPlannedFor(addDays(today(), 1))}>
-              завтра
-            </button>
-            <button type="button" className="btn" onClick={() => setPlannedFor(addDays(today(), 3))}>
-              +3 дня
-            </button>
-            {plannedFor && (
-              <button type="button" className="btn" onClick={() => setPlannedFor('')}>
-                без даты
-              </button>
-            )}
-          </div>
-          <input
-            id={`op-date-${checkpointId}`}
-            type="date"
+          <QuickDateField
             value={plannedFor}
-            onChange={(e) => setPlannedFor(e.target.value)}
-            style={{ maxWidth: 200 }}
+            onChange={setPlannedFor}
+            options={[
+              { label: 'сегодня', value: today() },
+              { label: 'завтра', value: addDays(today(), 1) },
+              { label: '+3 дня', value: addDays(today(), 3) },
+            ]}
           />
         </div>
 
@@ -519,76 +519,121 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
               onChange={(e) => setDurationMin(e.target.value)}
             />
           </div>
-          <div>
-            <label className="f-l" htmlFor={`op-place-${checkpointId}`}>
-              Место
-            </label>
-            <select
-              id={`op-place-${checkpointId}`}
-              value={placeId}
-              onChange={(e) => setPlaceId(e.target.value)}
-            >
-              <option value="">не выбрано</option>
-              {places?.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
         </div>
 
-        <div className="field">
-          <span className="f-l">Сколько сил</span>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            {COST_LABELS.map(({ cost: c, label }) => (
-              <button
-                key={c}
-                type="button"
-                className={`btn${cost === c ? ' p' : ''}`}
-                onClick={() => setCost(c)}
-              >
-                {label}
-              </button>
-            ))}
-            <span className="mono" style={{ fontSize: 11, color: 'var(--dim-2)', marginLeft: 6 }}>
-              получится: {resultingType}
-            </span>
-          </div>
-        </div>
+        <button
+          type="button"
+          className="btn"
+          style={{ marginBottom: 12 }}
+          onClick={() => setShowMore((v) => !v)}
+        >
+          {showMore ? '− параметры' : '+ параметры'}
+        </button>
 
-        {asksType && (
-          <div className="field">
-            <span className="f-l">Какой тип энергии?</span>
-            <div className="note" style={{ marginBottom: 6 }}>
-              Ни один признак не подошёл сам — обычно это значит, что операция физически
-              ощутима, но усилие не отмечено. Если это не так, можно оставить умственный.
-            </div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {ENERGY_TYPES.map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  className={`btn${energyTypeOverride === t ? ' p' : ''}`}
-                  onClick={() => setEnergyTypeOverride(t)}
+        {showMore && (
+          <>
+            <div className="field-row">
+              <div>
+                <label className="f-l" htmlFor={`op-kind-${checkpointId}`}>
+                  Вид
+                </label>
+                <select
+                  id={`op-kind-${checkpointId}`}
+                  value={kind}
+                  onChange={(e) => setKind(e.target.value as OperationKind)}
                 >
-                  {t}
-                </button>
-              ))}
+                  {KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="f-l" htmlFor={`op-after-${checkpointId}`}>
+                  После операции
+                </label>
+                <select
+                  id={`op-after-${checkpointId}`}
+                  value={afterId}
+                  onChange={(e) => setAfterId(e.target.value)}
+                >
+                  <option value="">не задана</option>
+                  {ops?.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-          </div>
-        )}
 
-        <div className="field" style={{ display: 'flex', gap: 16 }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <input type="checkbox" checked={precision} onChange={(e) => setPrecision(e.target.checked)} />
-            прецизионная
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <input type="checkbox" checked={effort} onChange={(e) => setEffort(e.target.checked)} />
-            усилие
-          </label>
-        </div>
+            <div className="field">
+              <label className="f-l" htmlFor={`op-place-${checkpointId}`}>
+                Место
+              </label>
+              <select
+                id={`op-place-${checkpointId}`}
+                value={placeId}
+                onChange={(e) => setPlaceId(e.target.value)}
+              >
+                <option value="">не выбрано</option>
+                {places?.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <span className="f-l">Сколько сил</span>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                {COST_LABELS.map(({ cost: c, label }) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`btn${cost === c ? ' p' : ''}`}
+                    onClick={() => setCost(c)}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <span className="mono" style={{ fontSize: 11, color: 'var(--dim-2)', marginLeft: 6 }}>
+                  получится: {resultingType}
+                </span>
+              </div>
+            </div>
+
+            {asksType && (
+              <div className="field">
+                <span className="f-l">Какой тип энергии?</span>
+                <div className="note" style={{ marginBottom: 6 }}>
+                  Выберите, чего эта операция потребует больше.
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {ENERGY_TYPES.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      className={`btn${energyTypeOverride === t ? ' p' : ''}`}
+                      onClick={() => setEnergyTypeOverride(t)}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="field">
+              <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <input type="checkbox" checked={precision} onChange={(e) => setPrecision(e.target.checked)} />
+                прецизионная
+              </label>
+            </div>
+          </>
+        )}
 
         <button className="btn p" type="submit" disabled={!title.trim()}>
           Добавить операцию

@@ -18,7 +18,7 @@
 import { describe, expect, it } from 'vitest'
 import Dexie from 'dexie'
 import { db } from './schema'
-import type { Cycle, CycleOp, ProfileWindow } from './schema'
+import type { Cycle, CycleOp } from './schema'
 
 describe('миграция v6 → v7', () => {
   it('добавляет profiles циклам, window операциям шаблона, обнуляет артефакт вместимости', async () => {
@@ -93,37 +93,18 @@ describe('миграция v6 → v7', () => {
       idx: 0,
     })
 
-    // «Утро» — сигнатура артефакта: одно и то же число (25) скопировано
-    // во все пять профилей — ровно то, что делала миграция v4→v5, а
-    // seed() так и не заменил (таблица не была пустой). «Работа» —
-    // настоящий пользовательский ввод: разные числа по профилям,
-    // трогать не должно.
-    const profiles: Array<ProfileWindow['profile']> = ['буднидома', 'будниофис', 'выходные', 'отпуск', 'дистанция3']
-    for (const profile of profiles) {
-      await legacy.table('profileWindows').put({ profile, window: 'утро', capacityMin: 25 })
-    }
-    const realValues = [0, 480, 200, 250, 0]
-    for (let i = 0; i < profiles.length; i++) {
-      await legacy.table('profileWindows').put({ profile: profiles[i], window: 'работа', capacityMin: realValues[i] })
-    }
-
     legacy.close()
 
     // Первое обращение к текущей SusDb открывает существующую базу
-    // версии 6 и молча прогоняет .upgrade() до версии 7.
+    // версии 6 и молча прогоняет .upgrade() до версии 7 — и, поскольку db
+    // общий синглтон, дальше до текущей версии. profileWindows — таблица
+    // версий 5–7, удалена целиком миграцией v8 (задача 7, п. 1.1): её
+    // артефакт-проверка здесь больше не наблюдаема через db, table сама
+    // по себе больше не существует (см. migration-v8.test.ts).
     const cycle = (await db.cycles.get('cycle-legacy')) as Cycle
     expect(cycle.profiles).toEqual([])
 
     const op = (await db.cycleOps.get('op-legacy')) as CycleOp
     expect(op.window).toBeNull()
-
-    for (const profile of profiles) {
-      const morning = (await db.profileWindows.get([profile, 'утро'])) as ProfileWindow
-      expect(morning.capacityMin).toBeNull()
-    }
-    for (let i = 0; i < profiles.length; i++) {
-      const work = (await db.profileWindows.get([profiles[i], 'работа'])) as ProfileWindow
-      expect(work.capacityMin).toBe(realValues[i])
-    }
   })
 })

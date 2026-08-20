@@ -10,7 +10,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db, LIMITS } from './schema'
 import type { Cycle, CycleOp, Day } from './schema'
-import { WINDOWS, PROFILE_WINDOWS } from './seed'
+import { WINDOWS } from './seed'
 import {
   createCycle,
   createCycleOp,
@@ -22,35 +22,44 @@ import {
   markCycleInstanceSkipped,
   updateOperation,
 } from './repo'
-import { computeDayBudget, computeWindowCapacity, checkPlanCapacity } from './computed'
+import { computeDayBudget, computeWindowCapacity, checkPlanCapacity, describeBudgetOverflow } from './computed'
 import { seed } from './seed'
 import { localToday } from './date'
 
 beforeEach(async () => {
   await Promise.all([
+    db.zones.clear(),
     db.cycles.clear(),
     db.cycleOps.clear(),
     db.cycleInstances.clear(),
     db.operations.clear(),
     db.days.clear(),
     db.windows.clear(),
-    db.profileWindows.clear(),
   ])
   await db.windows.bulkPut(WINDOWS)
-  await db.profileWindows.bulkPut(PROFILE_WINDOWS)
+  // Зона по умолчанию для cycleInput() ниже — «улучшение», чтобы
+  // существующие тесты размыкателя цепи (задача 9, п. 1.7) продолжали
+  // проверять поведение по умолчанию без явного создания зоны в каждом.
+  await db.zones.add({
+    id: 'zone-test',
+    directiveId: 4,
+    name: 'Тестовая зона',
+    influence: 'улучшение',
+    norm: 'тест',
+  })
 })
 
 function cycleInput(overrides: Partial<Cycle> = {}): Omit<Cycle, 'id'> {
   return {
     directiveId: 4,
+    zoneId: 'zone-test',
     code: 'т',
     title: 'Тестовый цикл',
-    periodicity: { kind: 'ежедневно' },
+    periodicity: { kind: 'без_ограничения' },
     window: 'утро',
     dependsOnCycleId: null,
     tracked: true,
     placeId: null,
-    physicalActivity: false,
     paused: false,
     collapseOnToday: false,
     profiles: [],
@@ -69,6 +78,7 @@ function cycleOpInput(cycleId: string, overrides: Partial<Omit<CycleOp, 'id' | '
     durationMin: null,
     idx: 0,
     window: null,
+    placeId: null,
     ...overrides,
   }
 }
@@ -115,15 +125,6 @@ describe('ensureInstances — генерация экземпляра из пе�
     expect(allOps).toHaveLength(1)
     expect(allOps[0].overrideKind).toBe('замена')
     expect(allOps[0].title).toBe('Заменено на сегодня')
-  })
-
-  it('цикл физической активности автоматически даёт effort=true всем операциям', async () => {
-    const cycleId = await createCycle(cycleInput({ physicalActivity: true }))
-    await createCycleOp(cycleOpInput(cycleId, { effort: false }))
-
-    const [instance] = await ensureInstances('2026-08-12')
-    const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
-    expect(op.effort).toBe(true)
   })
 
   it('цикл на паузе экземпляров не порождает', async () => {
@@ -234,7 +235,6 @@ describe('overrideInstanceOp — разовая замена меняет экз
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
-      windowCapacityOverrides: [],
     }
     await db.days.put(day)
 
@@ -242,7 +242,7 @@ describe('overrideInstanceOp — разовая замена меняет экз
     const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
 
     const before = await computeDayBudget('2026-08-12')
-    expect(before.find((t) => t.type === 'умственный')?.byCycles).toBe(2)
+    expect(before.find((t) => t.type === 'умственный')?.planned.byCycles).toBe(2)
 
     await overrideInstanceOp(instance.id, op.id, 'пропуск')
 
@@ -250,7 +250,7 @@ describe('overrideInstanceOp — разовая замена меняет экз
     expect(updated?.status).toBe('пропущена')
 
     const after = await computeDayBudget('2026-08-12')
-    expect(after.find((t) => t.type === 'умственный')?.byCycles).toBe(0)
+    expect(after.find((t) => t.type === 'умственный')?.planned.byCycles).toBe(0)
   })
 
   it('три одинаковые замены подряд ставят флаг, шаблон остаётся прежним', async () => {
@@ -339,7 +339,7 @@ describe('бюджет: циклы вычитаются первыми, tracked 
     const [instance] = await ensureInstances('2026-08-12')
     const budget = await computeDayBudget('2026-08-12')
     for (const t of budget) {
-      expect(t.byCycles).toBe(0)
+      expect(t.planned.byCycles).toBe(0)
     }
 
     const windows = await computeWindowCapacity('2026-08-12')
@@ -351,15 +351,15 @@ describe('бюджет: циклы вычитаются первыми, tracked 
   })
 
   it('цикл занимает пул и окно вне зависимости от tracked; циклы вычитаются раньше целей', async () => {
-    const cycleId = await createCycle(cycleInput({ tracked: false, window: 'утро', physicalActivity: true }))
-    await createCycleOp(cycleOpInput(cycleId, { energyCost: 2 }))
+    const cycleId = await createCycle(cycleInput({ tracked: false, window: 'утро' }))
+    await createCycleOp(cycleOpInput(cycleId, { energyCost: 2, effort: true }))
     await ensureInstances('2026-08-12')
 
     const budget = await computeDayBudget('2026-08-12')
     const physical = budget.find((t) => t.type === 'физический')!
-    expect(physical.byCycles).toBe(2)
-    expect(physical.byGoals).toBe(0)
-    expect(physical.free).toBe(physical.total - 2)
+    expect(physical.planned.byCycles).toBe(2)
+    expect(physical.planned.byGoals).toBe(0)
+    expect(physical.planned.free).toBe(physical.total - 2)
   })
 
   it('операции цикла не проходят через checkPlanCapacity — их нельзя заблокировать', async () => {
@@ -392,7 +392,6 @@ describe('пул по типам: переносимость × профиль �
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
-      windowCapacityOverrides: [],
     }
     await db.days.put(day)
 
@@ -419,7 +418,6 @@ describe('пул по типам: переносимость × профиль �
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
-      windowCapacityOverrides: [],
     }
     await db.days.put(day)
 
@@ -432,12 +430,49 @@ describe('пул по типам: переносимость × профиль �
   })
 })
 
+describe('describeBudgetOverflow — переполнение видно, а не обрезано (задача 9, п. 4.4)', () => {
+  it('цикл стоимостью 2 при физическом бюджете 1 показывает переполнение 2 из 1, не «свободно 0»', async () => {
+    const day: Day = {
+      onDate: '2026-08-12',
+      profile: 'буднидома',
+      // сниженный тонус: физический пул = round(1×2×1.0×0.5) = 1.
+      state: 'сниженныйтонус',
+      energyPhysical: null,
+      energyMental: null,
+      budget: 0,
+      loadFactors: [],
+      focusOperationId: null,
+      blockedWindows: [],
+    }
+    await db.days.put(day)
+
+    const cycleId = await createCycle(cycleInput({ window: 'вечер' }))
+    await createCycleOp(cycleOpInput(cycleId, { energyCost: 2, effort: true }))
+    await ensureInstances('2026-08-12')
+
+    const budget = await computeDayBudget('2026-08-12')
+    const physical = budget.find((t) => t.type === 'физический')!
+    expect(physical.total).toBe(1)
+    // byCycles остаётся сырым — 2, не обрезанным до вместимости пула:
+    // обрезается снизу только free (Math.max(0, …)), иначе переполнение
+    // увидеть было бы нечем (см. computed.ts#computeDayBudgetDetailed).
+    expect(physical.planned.byCycles).toBe(2)
+    expect(physical.planned.free).toBe(0)
+
+    const overflow = await describeBudgetOverflow('2026-08-12')
+    expect(overflow).not.toBeNull()
+    expect(overflow?.type).toBe('физический')
+    expect(overflow?.plannedTotal).toBe(2)
+    expect(overflow?.total).toBe(1)
+  })
+})
+
 describe('отказ называет виновника', () => {
   it('отказ называет тип, занявший его цикл, и остатки по другим типам', async () => {
     const cycleId = await createCycle(
-      cycleInput({ title: 'Фитнес', tracked: true, window: 'утро', physicalActivity: true }),
+      cycleInput({ title: 'Фитнес', tracked: true, window: 'утро' }),
     )
-    await createCycleOp(cycleOpInput(cycleId, { energyCost: 2 }))
+    await createCycleOp(cycleOpInput(cycleId, { energyCost: 2, effort: true }))
     await ensureInstances('2026-08-12')
 
     const result = await checkPlanCapacity(
@@ -462,10 +497,10 @@ describe('проверка на сиде (задача 1, «Данные для 
     const budget = await computeDayBudget('2026-08-12')
     const physical = budget.find((t) => t.type === 'физический')!
     expect(physical.total).toBe(2)
-    expect(physical.byCycles).toBe(2)
-    expect(physical.free).toBe(0)
+    expect(physical.planned.byCycles).toBe(2)
+    expect(physical.planned.free).toBe(0)
     for (const t of budget.filter((b) => b.type !== 'физический')) {
-      expect(t.free).toBeGreaterThan(0)
+      expect(t.planned.free).toBeGreaterThan(0)
     }
 
     // Физическая операция цели блокируется — свободно 0.
@@ -629,6 +664,7 @@ describe('синхронизация экземпляра на сегодня п
       durationMin: 15,
       idx: 0,
       window: null,
+      placeId: null,
     })
 
     await ensureInstances(localToday())
@@ -660,7 +696,6 @@ describe('синхронизация экземпляра на сегодня п
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
-      windowCapacityOverrides: [],
     })
 
     const cycleId = await createCycle(cycleInput({ profiles: ['будниофис'] }))
@@ -680,7 +715,6 @@ describe('синхронизация экземпляра на сегодня п
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
-      windowCapacityOverrides: [],
     })
 
     const cycleId = await createCycle(cycleInput({ profiles: [] }))
@@ -719,13 +753,13 @@ describe('CycleOp.window — окно операции против окна ц�
     await createCycleOp(cycleOpInput(cycleId, { code: 'тA', window: 'утро' }))
     await createCycleOp(cycleOpInput(cycleId, { code: 'тB', window: null }))
 
-    await updateCycle(cycleId, { window: 'поздний_вечер' })
+    await updateCycle(cycleId, { window: 'ночь' })
 
     const [instance] = await ensureInstances('2026-09-03')
     const ops = await db.operations.where('cycleDayId').equals(instance.id).toArray()
     const withOwnWindow = ops.find((o) => o.code === 'тA')
     const inheriting = ops.find((o) => o.code === 'тB')
     expect(withOwnWindow?.window).toBe('утро')
-    expect(inheriting?.window).toBe('поздний_вечер')
+    expect(inheriting?.window).toBe('ночь')
   })
 })

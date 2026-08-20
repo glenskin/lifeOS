@@ -1,4 +1,4 @@
-import Dexie, { type EntityTable, type Table } from 'dexie'
+import Dexie, { type EntityTable } from 'dexie'
 
 /* ────────────────────────────────────────────────────────────
    Перечисления. Держим строками, а не числами: читаемо в DevTools
@@ -73,15 +73,19 @@ export type EventSource = 'внешнее' | 'внутреннее' | 'бета_
 export type EventLevel = 'омега' | 'альфа' | 'бета' | 'без_последствий'
 
 /**
- * Четыре формы (см. Циклы.md#Периодичность): ежедневно · по дням
- * недели · раз в период (интервал от факта, не от календаря —
+ * Четыре формы (см. Циклы.md#Периодичность): без ограничения по дням ·
+ * по дням недели · раз в период (интервал от факта, не от календаря —
  * см. Циклы.md, задача 3, часть 2) · по случаю (не порождается по
- * расписанию, только явным действием). Убрана была только «N раз
- * в неделю» — миграция v3→v4 переводит именно её в дни_недели с
- * пустым списком и паузой, остальные формы переносятся без потерь.
+ * расписанию, только явным действием). 'без_ограничения' — переименовано
+ * из 'ежедневно' миграцией v7→v8 (задача 7, п. 6.3): прежнее название
+ * обещало «каждый день» и не выполняло обещания — фактические дни
+ * задаёт список профилей (Cycle.profiles), а не сама периодичность.
+ * Убрана была только «N раз в неделю» — миграция v3→v4 переводит именно
+ * её в дни_недели с пустым списком и паузой, остальные формы переносятся
+ * без потерь.
  */
 export type CyclePeriodicity =
-  | { kind: 'ежедневно' }
+  | { kind: 'без_ограничения' }
   | { kind: 'дни_недели'; days: number[] }
   | { kind: 'interval'; minDays: number }
   | { kind: 'по_случаю' }
@@ -138,61 +142,49 @@ export interface Place {
 }
 
 /**
- * Окна, а не календарь: точное время ломается при первом сдвиге,
- * окно требует только порядка внутри себя (см. Время.md). Строка,
- * не закрытый список литералов — окна теперь полноценно CRUD'ятся
- * пользователем на экране «Режим дня» (см. задача 4, п. 1.3), код
- * произвольный, задаётся при создании. Семь исходных кодов
- * ('утро'…'день') остаются просто исходными данными сида, не
- * зашитым в тип каталогом.
+ * Окна — не календарь: сдвиг границы двигает только соседнюю границу,
+ * не всё планирование (см. Время.md). Строка, а не литеральный union:
+ * фиксированность на практике держат сид (ровно четыре записи — утро/
+ * день/вечер/ночь) и отсутствие в интерфейсе кнопки «создать окно»
+ * (задача 7, п. 1.4), а не тип. Понадобится пятое окно позже — заводится
+ * без миграции, тип уже это позволяет.
  */
 export type WindowCode = string
 
 /**
- * Окно обещает только последовательность (idx) — ни времени суток,
- * ни вместимости оно больше не хранит (см. задача 4, п. 1.3). Часы
- * начала/конца и глобальная вместимость были снятой в задаче 3
- * заглушкой: одно и то же окно в разных профилях вмещает разное —
- * вместимость переехала в ProfileWindow, задаётся на профиль.
+ * Окно — фиксированный отрезок суток, а не занятие (задача 7, часть 1):
+ * прежние «Дорога», «Обед», «Рабочее» дублировали циклы, которые их
+ * наполняли. Длина окна и есть его вместимость — отдельного поля нет,
+ * свободное время считается как остаток за вычетом операций
+ * (computeWindowCapacity). Порядок не хранится отдельно — следует из
+ * start (см. computed.ts). Границы редактируются на /rhythms; правка
+ * одной двигает и соседнее окно — см. repo.ts#setWindowBoundary.
  */
-/** Отрезок ориентировочного времени: 'HH:MM'. Справочный, ничего не блокирует. */
-export interface TimeSegment {
-  start: string
-  end: string
-}
-
 export interface DayWindow {
   code: WindowCode
   title: string
-  /** Единственное, что окно обещает — последовательность внутри дня. */
-  idx: number
-  /**
-   * Ориентировочное время — список отрезков, не один интервал: окно может
-   * прерываться (рабочий день разрезан обедом). Пусто — время не задано,
-   * окно сортируется по idx (см. Время.md, задача 5, часть 1). Справочное:
-   * не валидирует, не двигает операции, не создаёт просрочек (п. 1.2).
-   * Живёт на окне, не на паре (профиль, окно) — в отличие от вместимости
-   * (ProfileWindow.capacityMin), время не зависит от профиля.
-   */
-  segments: TimeSegment[]
+  /** 'HH:MM'. */
+  start: string
+  /** 'HH:MM'. У «ночи» меньше start — окно пересекает полночь (см. Время.md). */
+  end: string
 }
 
 /**
- * Вместимость окна — свойство пары (профиль, окно), не окна самого
- * по себе: рабочее окно в офисный день и в домашний день — не одно и
- * то же (см. задача 4, п. 1.2). Отсутствие записи или capacityMin = 0
- * означает «в этом профиле окна нет» — computeWindowCapacity такое
- * окно не показывает на «Сегодня» (см. п. 1.3, п. 2.3).
- *
- * capacityMin = null — окно есть, но вместимость не отслеживается:
- * время в нём целиком твоё, урывать нечего («Подъём», «Обед», «Дорога» —
- * см. Время.md, задача 5, п. 1.4). Не путать с 0 — 0 означает «занято
- * целиком», null означает «сколько влезло, столько влезло».
+ * Зона — уровень между директивой и циклом (задача 9, часть 1). Внутри
+ * одной директивы сосуществуют рутина и рост, и тип влияния директивы
+ * целиком врёт: «Улучшение финансов» — улучшение, но наём внутри неё —
+ * поддержание. Зона несёт тип влияния и норму; цикл и разовая операция
+ * ссылаются на зону, а не хранят это сами (см. Зоны_развития.md,
+ * Сохранение_здоровья.md).
  */
-export interface ProfileWindow {
-  profile: DayProfile
-  window: WindowCode
-  capacityMin: number | null
+export interface Zone {
+  id: string
+  /** Зона не существует без директивы. */
+  directiveId: number
+  name: string
+  influence: Influence
+  /** Одна фраза: почему зона требует того, что требует — не расписание. */
+  norm: string
 }
 
 /**
@@ -213,6 +205,8 @@ export interface Settings {
 export interface Goal {
   id: string
   directiveId: number
+  /** Необязательно — не каждая цель укладывается в существующую зону (задача 9, п. 1.6). */
+  zoneId: string | null
   title: string
   /** Суть цели развёрнутыми ответами. Пусто — цель не сформирована. */
   essence: string
@@ -243,14 +237,18 @@ export interface Checkpoint {
 }
 
 /**
- * Операция принадлежит ровно одному владельцу: чек-поинту, дню цикла
- * или шагу процедуры. Проверяется в assertSingleOwner.
+ * Операция принадлежит ровно одному владельцу: чек-поинту, дню цикла,
+ * шагу процедуры или зоне (четвёртый владелец — разовая операция без
+ * чек-поинта, дня цикла и шага процедуры, см. задача 9, часть 3).
+ * Проверяется в assertSingleOwner.
  */
 export interface Operation {
   id: string
   checkpointId: string | null
   cycleDayId: string | null
   procStepId: string | null
+  /** Владелец разовой операции (задача 9, часть 3) — форма проще, чем у операции цели: без чек-поинта, без результата, без фазы. */
+  zoneId: string | null
   placeId: string | null
   /** Заполняется для kind = 'контакт'. */
   contactId: string | null
@@ -331,6 +329,12 @@ export interface Operation {
 export interface Cycle {
   id: string
   directiveId: number
+  /**
+   * Обязательно (задача 9, п. 1.6) — тип влияния и размыкатель цепи
+   * берутся у зоны, а не хранятся на цикле (см. Zone, markCycleInstanceSkipped
+   * в repo.ts).
+   */
+  zoneId: string
   code: string
   title: string
   periodicity: CyclePeriodicity
@@ -343,13 +347,6 @@ export interface Cycle {
    */
   tracked: boolean
   placeId: string | null
-  /**
-   * Цикл физической активности целиком — все его операции получают
-   * effort=true автоматически при инстанцировании (см. Энергия.md,
-   * «Исключение, где он проставляется автоматически»). Снимается
-   * вручную на экземпляре, шаблон не трогает.
-   */
-  physicalActivity: boolean
   /**
    * Размыкатель цепи (14 пропусков подряд) или миграция формы
    * «N раз в неделю» ставят сюда true. Пауза — не удаление:
@@ -395,6 +392,15 @@ export interface CycleOp {
    * null — наследует окно цикла, как было раньше.
    */
   window: WindowCode | null
+  /**
+   * Место этой конкретной операции шаблона — если задано, побеждает над
+   * Cycle.placeId, тем же принципом, что window (задача 7, п. 6.1).
+   * null — наследует место цикла, как раньше (единственный источник места
+   * до этой задачи). Даёт разным операциям одного цикла разные факторы
+   * нагрузки места, если понадобится — раньше место можно было задать
+   * только на цикле целиком.
+   */
+  placeId: string | null
 }
 
 export type CycleInstanceStatus = 'запланирован' | 'частично' | 'выполнен' | 'пропущен'
@@ -560,14 +566,6 @@ export interface Day {
    * в ProfileWindow. computeWindowCapacity это поле больше не читает.
    */
   blockedWindows: WindowCode[]
-  /**
-   * Перегрузка вместимости окна на сегодня — тот же принцип, что
-   * overrideKind у операции экземпляра цикла (задача 4), но на уровне
-   * дня и окна: профиль задаёт типовое значение, день его перекрывает,
-   * профиль не меняется (см. Время.md, задача 5, п. 2.7). Запись для
-   * окна отсутствует — вместимость берётся из ProfileWindow как обычно.
-   */
-  windowCapacityOverrides: { window: WindowCode; capacityMin: number }[]
 }
 
 export interface SusEvent {
@@ -656,9 +654,8 @@ export const LIMITS = {
 export class SusDb extends Dexie {
   directives!: EntityTable<Directive, 'id'>
   places!: EntityTable<Place, 'id'>
+  zones!: EntityTable<Zone, 'id'>
   windows!: EntityTable<DayWindow, 'code'>
-  /** Ключ составной — вместимость свойство пары (профиль, окно), не окна самого по себе. */
-  profileWindows!: Table<ProfileWindow, [DayProfile, WindowCode]>
   settings!: EntityTable<Settings, 'id'>
   goals!: EntityTable<Goal, 'id'>
   checkpoints!: EntityTable<Checkpoint, 'id'>
@@ -948,7 +945,8 @@ export class SusDb extends Dexie {
         await tx
           .table('windows')
           .toCollection()
-          .modify((w: DayWindow) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма окна версий 2–7, до удаления segments миграцией v8
+          .modify((w: any) => {
             w.segments = []
           })
 
@@ -974,7 +972,8 @@ export class SusDb extends Dexie {
         await tx
           .table('days')
           .toCollection()
-          .modify((d: Day) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма дня версий 2–7, до удаления windowCapacityOverrides миграцией v8
+          .modify((d: any) => {
             d.windowCapacityOverrides = []
           })
 
@@ -1042,8 +1041,11 @@ export class SusDb extends Dexie {
             op.window = null
           })
 
-        const allProfileWindows = (await tx.table('profileWindows').toArray()) as ProfileWindow[]
-        const byWindow = new Map<WindowCode, ProfileWindow[]>()
+        // ProfileWindow как тип больше не существует (снят миграцией v7→v8,
+        // задача 7, п. 1.1) — здесь нужна только форма записей той эпохи.
+        type LegacyProfileWindow = { profile: DayProfile; window: WindowCode; capacityMin: number | null }
+        const allProfileWindows = (await tx.table('profileWindows').toArray()) as LegacyProfileWindow[]
+        const byWindow = new Map<WindowCode, LegacyProfileWindow[]>()
         for (const pw of allProfileWindows) {
           byWindow.set(pw.window, [...(byWindow.get(pw.window) ?? []), pw])
         }
@@ -1058,6 +1060,137 @@ export class SusDb extends Dexie {
             await tx.table('profileWindows').put({ ...row, capacityMin: null })
           }
         }
+      })
+
+    /**
+     * Аддитивно: четыре фиксированных окна суток вместо семи именованных
+     * по занятию, распределённая по окнам вместимость вместо (профиль,
+     * окно), мелкие правки части 6 (см. Время.md, Циклы.md, задача 7):
+     *   - windows: idx/segments удаляются, start/end — новые поля.
+     *     Старые восемь окон заменяются четырьмя (утро/день/вечер/ночь,
+     *     см. seed.ts). Коды утро/день/вечер уцелели по названию, но
+     *     означают другое — операции/шаблоны, ссылавшиеся на снятые коды
+     *     ('дорога_туда', 'обед', 'дорога_обратно', 'поздний_вечер'),
+     *     получают window = null («в любое время»): вместимость для них
+     *     больше не задана нигде, привязка была бы к окну, которого нет;
+     *   - profileWindows: таблица удаляется целиком (п. 1.1) — вместимость
+     *     окна теперь равна его длине (end − start), а не свойству пары
+     *     (профиль, окно). Профили расходятся не вместимостью окна, а
+     *     тем, какие циклы в него попадают;
+     *   - days: windowCapacityOverrides удаляется — перегружать больше
+     *     нечего, вместимость окна фиксирована его границами;
+     *   - cycles: physicalActivity удаляется (п. 6.5) — дублировал effort
+     *     операции и разошёлся с ним на живых данных; periodicity.kind
+     *     'ежедневно' переименовывается в 'без_ограничения' (п. 6.3);
+     *   - cycleOps: placeId — новое поле (п. 6.1), null у всех
+     *     существующих — раньше место операции цикла бралось только с
+     *     цикла целиком.
+     */
+    this.version(8)
+      .stores({
+        windows: 'code',
+        profileWindows: null,
+      })
+      .upgrade(async (tx) => {
+        const NEW_WINDOWS: DayWindow[] = [
+          { code: 'утро', title: 'Утро', start: '08:00', end: '12:00' },
+          { code: 'день', title: 'День', start: '12:00', end: '18:00' },
+          { code: 'вечер', title: 'Вечер', start: '18:00', end: '22:00' },
+          { code: 'ночь', title: 'Ночь', start: '22:00', end: '08:00' },
+        ]
+        await tx.table('windows').clear()
+        await tx.table('windows').bulkAdd(NEW_WINDOWS)
+
+        const validCodes = new Set(NEW_WINDOWS.map((w) => w.code))
+        let nulledGoalOps = 0
+        await tx
+          .table('operations')
+          .toCollection()
+          .modify((op: Operation) => {
+            if (op.window && !validCodes.has(op.window)) {
+              op.window = null
+              if (op.checkpointId !== null) nulledGoalOps++
+            }
+          })
+        if (nulledGoalOps > 0) {
+          // Диагностика запуска миграции, не телеметрия — остаётся в консоли
+          // разработчика, никуда не отправляется (см. CLAUDE.md).
+          console.info(
+            `Миграция v8: у ${nulledGoalOps} операций целей окно снято — код окна больше не существует`,
+          )
+        }
+
+        await tx
+          .table('cycleOps')
+          .toCollection()
+          .modify((op: CycleOp) => {
+            if (op.window && !validCodes.has(op.window)) op.window = null
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма CycleOp версий 1–7, до появления placeId
+            ;(op as any).placeId = null
+          })
+
+        await tx
+          .table('cycles')
+          .toCollection()
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма цикла версий 1–7, до удаления physicalActivity
+          .modify((c: any) => {
+            if (c.window && !validCodes.has(c.window)) c.window = null
+            delete c.physicalActivity
+            if (c.periodicity?.kind === 'ежедневно') c.periodicity = { kind: 'без_ограничения' }
+          })
+
+        await tx
+          .table('days')
+          .toCollection()
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма дня версий 1–7, до удаления windowCapacityOverrides
+          .modify((d: any) => {
+            delete d.windowCapacityOverrides
+          })
+      })
+
+    /**
+     * Аддитивно: зона — уровень между директивой и циклом (см. Зоны.md,
+     * задача 9, часть 1). Новая таблица zones; существующие таблицы
+     * получают новое поле, не индекс:
+     *   - cycles: zoneId — новое поле, обязательное по домену (§1.6:
+     *     «цикл — обязательно»), но взять его для уже существующих
+     *     циклов неоткуда: зона как сущность появляется только сейчас, а
+     *     seed() досевает только пустые таблицы (см. seed.ts) — частично
+     *     заполненная база не привяжет зоны молча. Ставится пустая
+     *     строка, не null: тип не nullable по домену, а resetAndReseed
+     *     (задача 9, п. 0.2) — штатный путь к согласованному состоянию
+     *     для этого прототипа без живых данных (см. CLAUDE.md), не эта
+     *     миграция;
+     *   - goals: zoneId — новое поле, null у всех существующих
+     *     (необязательно по домену, §1.6);
+     *   - operations: zoneId — новое поле, null у всех существующих
+     *     (четвёртый владелец — существующие операции продолжают иметь
+     *     ровно одного из четырёх, см. assertSingleOwner).
+     */
+    this.version(9)
+      .stores({
+        zones: 'id, directiveId, influence',
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table('cycles')
+          .toCollection()
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма цикла версий 1–8, до появления zoneId
+          .modify((c: any) => {
+            c.zoneId = ''
+          })
+        await tx
+          .table('goals')
+          .toCollection()
+          .modify((g: Goal) => {
+            g.zoneId = null
+          })
+        await tx
+          .table('operations')
+          .toCollection()
+          .modify((op: Operation) => {
+            op.zoneId = null
+          })
       })
   }
 }
@@ -1076,7 +1209,7 @@ export const db = new SusDb()
  * Проверять при записи: Dexie схему не валидирует.
  */
 export function assertSingleOwner(op: Operation): void {
-  const owners = [op.checkpointId, op.cycleDayId, op.procStepId].filter(Boolean)
+  const owners = [op.checkpointId, op.cycleDayId, op.procStepId, op.zoneId].filter(Boolean)
   if (owners.length !== 1) {
     throw new Error(
       `Операция ${op.id}: владельцев ${owners.length}, должен быть ровно один`,

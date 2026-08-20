@@ -28,14 +28,15 @@ import type {
   OperationOverride,
   Directive,
   DayWindow,
-  DayProfile,
   WindowCode,
   EnergyType,
   EnergyCost,
-  TimeSegment,
+  Day,
+  DayProfile,
+  Zone,
 } from './schema'
-import { canAddGoal, checkPlanCapacity, shouldCheckPlanning, daysBetween } from './computed'
-import { localToday } from './date'
+import { canAddGoal, checkPlanCapacity, shouldCheckPlanning, daysBetween, systemToday, toMinutes } from './computed'
+import { seed } from './seed'
 
 /* ────────────────────────────────────────────────────────────
    Цели
@@ -237,7 +238,9 @@ export async function deleteOperation(id: string): Promise<void> {
 
 export type NewCycle = Omit<Cycle, 'id'> & { id?: string }
 
+/** Зона обязательна (задача 9, п. 1.6): тип влияния и размыкатель цепи берутся у неё, хранить негде больше. */
 export async function createCycle(input: NewCycle): Promise<string> {
+  if (!input.zoneId) throw new Error('Цикл обязан ссылаться на зону')
   const cycle: Cycle = { ...input, id: input.id ?? crypto.randomUUID() }
   await db.cycles.add(cycle)
   await syncCycleInstanceToday(cycle.id)
@@ -272,11 +275,58 @@ export async function listCycleOps(cycleId: string): Promise<CycleOp[]> {
  * по месту пользователя, обязана остаться средой независимо от того,
  * в каком поясе выполняется код (см. задача 3, п. 0.1).
  */
-function weekdayOf(onDate: string): number {
+export function weekdayOf(onDate: string): number {
   const [y, m, d] = onDate.split('-').map(Number)
   const t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
   const year = m < 3 ? y - 1 : y
   return (year + Math.floor(year / 4) - Math.floor(year / 100) + Math.floor(year / 400) + t[m - 1] + d) % 7
+}
+
+/**
+ * Профиль по умолчанию для дня недели (задача 9, п. 2.4) — индекс, как у
+ * weekdayOf: 0=воскресенье…6=суббота.
+ */
+export const WEEKDAY_DEFAULT_PROFILE: DayProfile[] = [
+  'выходные', // вс
+  'буднидома', // пн
+  'будниофис', // вт
+  'буднидома', // ср
+  'буднидома', // чт
+  'будниофис', // пт
+  'выходные', // сб
+]
+
+/**
+ * Профиль записывается в день при первом открытии, не вычисляется
+ * каждый раз (задача 9, п. 2.4): иначе правка календаря задним числом
+ * сменила бы профиль у прошлых дней вместе с составом циклов, и история
+ * испортилась бы молча. Ручной выбор (RhythmsPage#ProfilesSection,
+ * TodayPage#setState) побеждает и запоминается — эта функция только
+ * создаёт запись, если её ещё нет, и не трогает существующую.
+ * try/catch — та же защита от гонки StrictMode/двойного монтирования,
+ * что и у ensureInstanceForCycle: детерминированный первичный ключ
+ * (onDate) делает повторную вставку безопасной.
+ */
+export async function ensureDayForDate(onDate: string): Promise<Day> {
+  const existing = await db.days.get(onDate)
+  if (existing) return existing
+  const draft: Day = {
+    onDate,
+    profile: WEEKDAY_DEFAULT_PROFILE[weekdayOf(onDate)],
+    state: 'обычное',
+    energyPhysical: null,
+    energyMental: null,
+    budget: 0,
+    loadFactors: [],
+    focusOperationId: null,
+    blockedWindows: [],
+  }
+  try {
+    await db.days.add(draft)
+    return draft
+  } catch {
+    return (await db.days.get(onDate)) ?? draft
+  }
 }
 
 /**
@@ -309,7 +359,7 @@ async function lastCompletedDate(cycleId: string): Promise<string | null> {
  */
 async function cycleAppliesToDate(cycle: Cycle, onDate: string): Promise<boolean> {
   switch (cycle.periodicity.kind) {
-    case 'ежедневно':
+    case 'без_ограничения':
       return true
     case 'дни_недели':
       return cycle.periodicity.days.includes(weekdayOf(onDate))
@@ -379,7 +429,10 @@ function buildInstanceOperation(cycle: Cycle, instanceId: string, onDate: string
     checkpointId: null,
     cycleDayId: instanceId,
     procStepId: null,
-    placeId: cycle.placeId,
+    zoneId: null,
+    // Место операции шаблона побеждает над местом цикла — тот же
+    // принцип, что у window (задача 7, п. 6.1).
+    placeId: tOp.placeId ?? cycle.placeId,
     contactId: null,
     code: tOp.code,
     title: tOp.title,
@@ -387,9 +440,7 @@ function buildInstanceOperation(cycle: Cycle, instanceId: string, onDate: string
     status: 'не_начата',
     energyCost: tOp.energyCost,
     precision: false,
-    // Цикл физической активности целиком помечает свои операции
-    // усилием автоматически (см. Энергия.md); вручную снять можно.
-    effort: tOp.effort || cycle.physicalActivity,
+    effort: tOp.effort,
     microVersion: tOp.microVersion,
     afterId: null,
     notBeforeMin: null,
@@ -509,7 +560,7 @@ export async function syncCycleInstanceToday(cycleId: string): Promise<void> {
   const cycle = await db.cycles.get(cycleId)
   if (!cycle || cycle.paused) return
 
-  const onDate = localToday()
+  const onDate = await systemToday()
   if (!(await cycleAppliesToDate(cycle, onDate)) || !(await cycleAppliesToProfile(cycle, onDate))) return
 
   await ensureInstanceForCycle(cycle, onDate)
@@ -560,12 +611,11 @@ export async function overrideInstanceOp(
     // (см. задача 4, п. 3.3).
     if (op.templateOpId) {
       const template = await db.cycleOps.get(op.templateOpId)
-      const cycle = await db.cycles.get(instance.cycleId)
       if (template) {
         changes.title = template.title
         changes.durationMin = template.durationMin
         changes.energyCost = template.energyCost
-        changes.effort = template.effort || (cycle?.physicalActivity ?? false)
+        changes.effort = template.effort
         changes.instanceNote = null
       }
     }
@@ -668,6 +718,11 @@ async function checkOverrideStreak(
  * Размыкатель цепи: цикл, у которого cycleChainBreakSkips экземпляров
  * подряд пропущены, ставится на паузу — не удаление, экземпляры
  * просто перестают порождаться (см. Циклы.md#Отслеживание).
+ *
+ * Работает только для улучшающих зон (задача 9, п. 1.7): у поддержания
+ * и предотвращения нет прогресса, который можно потерять простоем —
+ * признак уже есть на зоне, отдельного флага «размыкатель не нужен» не
+ * заводим (см. CLAUDE.md, _Реестр_практик.md).
  */
 export async function markCycleInstanceSkipped(instanceId: string): Promise<void> {
   const instance = await db.cycleInstances.get(instanceId)
@@ -686,7 +741,11 @@ export async function markCycleInstanceSkipped(instanceId: string): Promise<void
   }
 
   if (streak >= LIMITS.cycleChainBreakSkips) {
-    await db.cycles.update(instance.cycleId, { paused: true })
+    const cycle = await db.cycles.get(instance.cycleId)
+    const zone = cycle ? await db.zones.get(cycle.zoneId) : undefined
+    if (zone?.influence === 'улучшение') {
+      await db.cycles.update(instance.cycleId, { paused: true })
+    }
   }
 }
 
@@ -704,6 +763,9 @@ export async function triggerOccasionInstance(cycleId: string, onDate: string): 
 }
 
 export async function updateCycle(id: string, changes: Partial<Omit<Cycle, 'id'>>): Promise<void> {
+  if ('zoneId' in changes && !changes.zoneId) {
+    throw new Error('Цикл обязан ссылаться на зону')
+  }
   const count = await db.cycles.update(id, changes)
   if (count === 0) throw new Error(`Цикл ${id} не найден`)
   await syncCycleInstanceToday(id)
@@ -745,13 +807,49 @@ export async function updateDirective(id: number, changes: Partial<Omit<Directiv
 }
 
 /* ────────────────────────────────────────────────────────────
-   Окна и их вместимость по профилям (см. задача 4, часть 1.2/1.3).
-   Вместимость — свойство пары (профиль, окно), не окна самого по
-   себе: одно и то же окно в разных профилях вмещает разное.
+   Зоны (задача 9, часть 1) — уровень между директивой и циклом.
+   Названия, влияние и норма — из vault, не проектируются заново
+   (см. seed.ts) — здесь только чтение и точечная правка, отдельного
+   экрана-конструктора зон нет.
+   ──────────────────────────────────────────────────────────── */
+
+export async function listZones(): Promise<Zone[]> {
+  return db.zones.toArray()
+}
+
+export async function listZonesByDirective(directiveId: number): Promise<Zone[]> {
+  return db.zones.where('directiveId').equals(directiveId).toArray()
+}
+
+export async function getZone(id: string): Promise<Zone | undefined> {
+  return db.zones.get(id)
+}
+
+export type NewZone = Omit<Zone, 'id'> & { id?: string }
+
+export async function createZone(input: NewZone): Promise<string> {
+  const zone: Zone = { ...input, id: input.id ?? crypto.randomUUID() }
+  await db.zones.add(zone)
+  return zone.id
+}
+
+export async function updateZone(id: string, changes: Partial<Omit<Zone, 'id'>>): Promise<void> {
+  const count = await db.zones.update(id, changes)
+  if (count === 0) throw new Error(`Зона ${id} не найдена`)
+}
+
+/* ────────────────────────────────────────────────────────────
+   Окна (задача 7, часть 1). Ровно четыре, границы задают сутки без
+   дыр — правка одной границы обязана двигать и соседнее окно
+   (см. setWindowBoundary). createWindow/deleteWindow остаются в
+   репозитории (WindowCode — строка, не литеральный union специально
+   ради этого, см. schema.ts), но без кнопки в интерфейсе: фиксированность
+   на практике держит сид, а не отсутствие возможности их вызвать.
    ──────────────────────────────────────────────────────────── */
 
 export async function listWindows(): Promise<DayWindow[]> {
-  return db.windows.orderBy('idx').toArray()
+  const windows = await db.windows.toArray()
+  return windows.sort((a, b) => toMinutes(a.start) - toMinutes(b.start))
 }
 
 export async function createWindow(input: DayWindow): Promise<WindowCode> {
@@ -759,84 +857,46 @@ export async function createWindow(input: DayWindow): Promise<WindowCode> {
   return input.code
 }
 
+/** Правка title или произвольных полей окна, кроме границ — для границ см. setWindowBoundary. */
 export async function updateWindow(code: WindowCode, changes: Partial<Omit<DayWindow, 'code'>>): Promise<void> {
   const count = await db.windows.update(code, changes)
   if (count === 0) throw new Error(`Окно ${code} не найдено`)
 }
 
-/** Ориентировочное время окна — список отрезков, добавить/удалить целиком (см. Время.md, задача 5, п. 1.1/5.4). */
-export async function setWindowSegments(code: WindowCode, segments: TimeSegment[]): Promise<void> {
-  await updateWindow(code, { segments })
-}
-
-/** Удаляет окно вместе с его вместимостью во всех профилях. */
-export async function deleteWindow(code: WindowCode): Promise<void> {
-  await db.transaction('rw', db.windows, db.profileWindows, async () => {
-    await db.profileWindows.where('window').equals(code).delete()
-    await db.windows.delete(code)
-  })
-}
-
-export async function listProfileWindows(profile: DayProfile) {
-  return db.profileWindows.where('profile').equals(profile).toArray()
-}
-
 /**
- * capacityMin = 0 равносильно отсутствию записи — окно в этом профиле не
- * показывается (см. п. 1.3, п. 2.3). capacityMin = null — вместимость не
- * отслеживается вовсе (см. Время.md, задача 5, п. 1.4): «Подъём», «Обед»,
- * «Дорога» — сколько влезло, столько влезло.
+ * Двигает одну границу окна и синхронно — ту же границу соседнего окна,
+ * которому она принадлежит совместно (задача 7, замечание к плану):
+ * конец окна равен началу следующего, четыре окна обязаны покрывать
+ * сутки без дыр и нахлёстов. Правка конца «Утра» без парной правки
+ * начала «Дня» молча вырезала бы час из системы — сдвигаются обе
+ * стороны разом. Соседа ищем по текущему (старому) значению границы, а
+ * не по фиксированному списку кодов — работает и для гипотетического
+ * пятого окна без изменений здесь.
  */
-export async function setProfileWindowCapacity(
-  profile: DayProfile,
-  window: WindowCode,
-  capacityMin: number | null,
+export async function setWindowBoundary(
+  code: WindowCode,
+  edge: 'start' | 'end',
+  value: string,
 ): Promise<void> {
-  await db.profileWindows.put({
-    profile,
-    window,
-    capacityMin: capacityMin === null ? null : Math.max(0, capacityMin),
+  await db.transaction('rw', db.windows, async () => {
+    const windows = await db.windows.toArray()
+    const win = windows.find((w) => w.code === code)
+    if (!win) throw new Error(`Окно ${code} не найдено`)
+
+    const oldValue = win[edge]
+    const oppositeEdge = edge === 'start' ? 'end' : 'start'
+    const neighbor = windows.find((w) => w.code !== code && w[oppositeEdge] === oldValue)
+
+    await db.windows.update(code, { [edge]: value })
+    if (neighbor) {
+      await db.windows.update(neighbor.code, { [oppositeEdge]: value })
+    }
   })
 }
 
-/* ────────────────────────────────────────────────────────────
-   Перегрузка вместимости окна на сегодня (см. Время.md, задача 5, п.
-   2.7) — тот же принцип, что overrideInstanceOp/overrideInstanceFields
-   у операции экземпляра цикла: меняет день, не профиль.
-   ──────────────────────────────────────────────────────────── */
-
-export async function setDayWindowCapacityOverride(
-  onDate: string,
-  window: WindowCode,
-  capacityMin: number,
-): Promise<void> {
-  const day = await db.days.get(onDate)
-  const overrides = (day?.windowCapacityOverrides ?? []).filter((o) => o.window !== window)
-  overrides.push({ window, capacityMin: Math.max(0, capacityMin) })
-  if (day) {
-    await db.days.update(onDate, { windowCapacityOverrides: overrides })
-  } else {
-    await db.days.put({
-      onDate,
-      profile: 'буднидома',
-      state: 'обычное',
-      energyPhysical: null,
-      energyMental: null,
-      budget: 0,
-      loadFactors: [],
-      focusOperationId: null,
-      blockedWindows: [],
-      windowCapacityOverrides: overrides,
-    })
-  }
-}
-
-/** Возврат к значению профиля — снимает перегрузку конкретного окна на сегодня, остальные не трогает. */
-export async function clearDayWindowCapacityOverride(onDate: string, window: WindowCode): Promise<void> {
-  const day = await db.days.get(onDate)
-  if (!day) return
-  const overrides = day.windowCapacityOverrides.filter((o) => o.window !== window)
-  await db.days.update(onDate, { windowCapacityOverrides: overrides })
+/** Удаляет окно. Операции/шаблоны, ссылавшиеся на него, не трогаются — window там просто перестаёт что-то находить. */
+export async function deleteWindow(code: WindowCode): Promise<void> {
+  await db.windows.delete(code)
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -847,4 +907,22 @@ export async function clearDayWindowCapacityOverride(onDate: string, window: Win
 
 export async function updateEnergyCarryOps(values: Record<EnergyType, number>): Promise<void> {
   await db.settings.put({ id: 'singleton', energyCarryOps: values })
+}
+
+/* ────────────────────────────────────────────────────────────
+   Сброс демо-данных (задача 9, п. 0.2). Прототип, данных пользователя
+   переносить не нужно (см. CLAUDE.md-к-задаче): очищает каждую таблицу
+   и заново вызывает seed(), а не подчищает выборочно — seed() сам
+   заполняет только пустые таблицы (см. seed.ts), поэтому доливка новых
+   циклов из более поздних задач в частично заполненную базу молча не
+   срабатывает. Кнопка на /rhythms закрывает эту дыру явным действием.
+   ──────────────────────────────────────────────────────────── */
+
+export async function resetAndReseed(): Promise<void> {
+  await db.transaction('rw', db.tables, async () => {
+    for (const table of db.tables) {
+      await table.clear()
+    }
+  })
+  await seed()
 }

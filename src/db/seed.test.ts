@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from './schema'
 import type { DirectiveKind } from './schema'
-import { DIRECTIVES, FUNDS, PLACES, CYCLES, CYCLE_OPS, seed } from './seed'
+import { DIRECTIVES, FUNDS, PLACES, ZONES, CYCLES, CYCLE_OPS, seed } from './seed'
 import { placeFactorBonus } from './computed'
 
 beforeEach(async () => {
@@ -9,6 +9,7 @@ beforeEach(async () => {
     db.directives.clear(),
     db.funds.clear(),
     db.places.clear(),
+    db.zones.clear(),
     db.cycles.clear(),
     db.cycleOps.clear(),
   ])
@@ -86,10 +87,11 @@ describe('seed', () => {
 })
 
 /**
- * Наём и дорога — задача 6, часть 5: наём входит циклом, а не целью и
- * не директивой (Циклы.md#РАБОТА_ПО_НАЙМУ_—_ЦИКЛ). Два цикла найма
- * вместо одного (дом/офис отличаются местом), дорога — отдельный цикл
- * с окном на уровне операций, а не цикла (см. диалог по задаче 6).
+ * Наём и дорога — задача 6, часть 5, дорога переработана задачей 9,
+ * правка «Перед началом» п. 1 (Циклы.md#РАБОТА_ПО_НАЙМУ_—_ЦИКЛ): наём
+ * входит циклом, а не целью и не директивой. Два цикла найма (дом/офис
+ * отличаются местом), дорога — тоже два отдельных цикла («в офис» и
+ * «домой»), не один с двумя операциями.
  */
 describe('сид: наём и дорога', () => {
   it('два цикла найма привязаны к своим профилям и не пересекаются', () => {
@@ -100,18 +102,58 @@ describe('сид: наём и дорога', () => {
     expect(office?.placeId).toBe('офис')
   })
 
-  it('дорога не задаёт окно на цикле — окно раздельно на каждой операции', () => {
-    const commute = CYCLES.find((c) => c.id === 'cycle-commute')
-    expect(commute?.window).toBeNull()
-    expect(commute?.profiles).toEqual(['будниофис'])
+  it('дорога — два цикла, не один с двумя операциями', () => {
+    expect(CYCLES.some((c) => c.id === 'cycle-commute')).toBe(false)
 
-    const ops = CYCLE_OPS.filter((op) => op.cycleId === 'cycle-commute')
-    expect(ops).toHaveLength(2)
-    expect(ops.map((op) => op.window).sort()).toEqual(['дорога_обратно', 'дорога_туда'])
+    const toOffice = CYCLES.find((c) => c.id === 'cycle-commute-office')
+    const toHome = CYCLES.find((c) => c.id === 'cycle-commute-home')
+    expect(toOffice).toBeDefined()
+    expect(toHome).toBeDefined()
+    expect(toOffice?.profiles).toEqual(['будниофис'])
+    expect(toHome?.profiles).toEqual(['будниофис'])
+    expect(toOffice?.window).toBe('утро')
+    expect(toHome?.window).toBe('вечер')
+    expect(toOffice?.placeId).toBe('метро')
+    expect(toHome?.placeId).toBe('метро')
+
+    const officeOps = CYCLE_OPS.filter((op) => op.cycleId === 'cycle-commute-office')
+    const homeOps = CYCLE_OPS.filter((op) => op.cycleId === 'cycle-commute-home')
+    expect(officeOps).toHaveLength(1)
+    expect(homeOps).toHaveLength(1)
   })
 
   it('метро — место с сенсорной перегрузкой', () => {
     const metro = PLACES.find((p) => p.id === 'метро')
     expect(placeFactorBonus(metro ?? null).total).toBeGreaterThan(0)
+  })
+})
+
+/**
+ * Зоны (задача 9, часть 1) — уровень между директивой и циклом. Каждый
+ * цикл сида обязан ссылаться на существующую зону той же директивы —
+ * иначе привязка «цикл — зона обязательно» (§1.6) держится только в
+ * типах, а не на реальных данных.
+ */
+describe('сид: зоны', () => {
+  it('одиннадцать зон — пять «Раскрытия потенциала», четыре «Здоровья», по одной для труда и быта', async () => {
+    await seed()
+    const rows = await db.zones.toArray()
+    expect(rows).toHaveLength(11)
+  })
+
+  it('каждый цикл сида ссылается на зону той же директивы', () => {
+    const zoneById = new Map(ZONES.map((z) => [z.id, z]))
+    for (const cycle of CYCLES) {
+      const zone = zoneById.get(cycle.zoneId)
+      expect(zone, `цикл «${cycle.title}» ссылается на неизвестную зону ${cycle.zoneId}`).toBeDefined()
+      expect(zone?.directiveId).toBe(cycle.directiveId)
+    }
+  })
+
+  it('фитнес — в улучшающей зоне «Улучшение физической силы и выносливости», не в поддерживающей', () => {
+    const fitness = CYCLES.find((c) => c.id === 'cycle-fitness')
+    const zone = ZONES.find((z) => z.id === fitness?.zoneId)
+    expect(zone?.name).toBe('Улучшение физической силы и выносливости')
+    expect(zone?.influence).toBe('улучшение')
   })
 })

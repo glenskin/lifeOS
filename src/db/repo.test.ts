@@ -28,6 +28,7 @@ beforeEach(async () => {
 function goalInput(overrides: Partial<Goal> = {}): Omit<Goal, 'id'> {
   return {
     directiveId: 1,
+    zoneId: null,
     title: 'Тестовая цель',
     essence: '',
     status: 'планируется',
@@ -56,11 +57,17 @@ function checkpointInput(goalId: string, overrides: Partial<Checkpoint> = {}): O
   }
 }
 
-function operationInput(owner: { checkpointId?: string; cycleDayId?: string; procStepId?: string }) {
+function operationInput(owner: {
+  checkpointId?: string
+  cycleDayId?: string
+  procStepId?: string
+  zoneId?: string
+}) {
   return {
     checkpointId: owner.checkpointId ?? null,
     cycleDayId: owner.cycleDayId ?? null,
     procStepId: owner.procStepId ?? null,
+    zoneId: owner.zoneId ?? null,
     placeId: null,
     contactId: null,
     code: 'op-1',

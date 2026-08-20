@@ -220,9 +220,12 @@ describe('миграция v3 → v4', () => {
     expect(cycleOp.durationMin).toBeNull()
 
     const daily = (await db.cycles.get('cycle-daily')) as Cycle
-    expect(daily.periodicity).toEqual({ kind: 'ежедневно' })
+    // v8 переименовывает 'ежедневно' → 'без_ограничения' (задача 7, п.
+    // 6.3) и снимает physicalActivity (п. 6.5) — открытие через db
+    // прогоняет и это, наблюдается «из вторых рук» (см. migration-v8.test.ts).
+    expect(daily.periodicity).toEqual({ kind: 'без_ограничения' })
     expect(daily.paused).toBe(false)
-    expect(daily.physicalActivity).toBe(false)
+    expect(daily).not.toHaveProperty('physicalActivity')
 
     const weekdays = (await db.cycles.get('cycle-weekdays')) as Cycle
     expect(weekdays.periodicity).toEqual({ kind: 'дни_недели', days: [2, 5] })

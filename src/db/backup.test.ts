@@ -21,6 +21,7 @@ async function populate(): Promise<void> {
 
   const goalId = await createGoal({
     directiveId: 1,
+    zoneId: null,
     title: 'Выучить язык',
     essence: 'Свободно говорить',
     status: 'активна',
@@ -46,6 +47,7 @@ async function populate(): Promise<void> {
     checkpointId: cpId,
     cycleDayId: null,
     procStepId: null,
+    zoneId: null,
     placeId: 'дом',
     contactId: null,
     code: 'op-1',
@@ -80,8 +82,7 @@ async function populate(): Promise<void> {
     budget: 11,
     loadFactors: [{ name: 'очередь', category: 'неопределённость', value: 4 }],
     focusOperationId: null,
-    blockedWindows: ['дорога_туда', 'работа', 'дорога_обратно'],
-    windowCapacityOverrides: [],
+    blockedWindows: ['утро', 'день'],
   }
   await db.days.put(day)
 
@@ -114,7 +115,7 @@ describe('backup', () => {
     expect(backup.tables.operations).toHaveLength(1)
     expect(backup.tables.days).toHaveLength(1)
     expect(backup.tables.contacts).toHaveLength(1)
-    expect(backup.tables.cycles).toHaveLength(7)
+    expect(backup.tables.cycles).toHaveLength(15)
     // Пустые таблицы тоже присутствуют в бэкапе — просто пустым массивом.
     // populate() не вызывает ensureInstances, поэтому экземпляров ещё нет.
     expect(backup.tables.cycleInstances).toEqual([])
@@ -184,6 +185,7 @@ describe('backup', () => {
     // по goals не поймала бы забытый table.clear() для другой таблицы.
     await createGoal({
       directiveId: 2,
+      zoneId: null,
       title: 'Лишняя цель',
       essence: '',
       status: 'планируется',

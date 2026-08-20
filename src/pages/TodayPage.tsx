@@ -4,25 +4,30 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import {
   updateOperation,
   ensureInstances,
+  ensureDayForDate,
   overrideInstanceOp,
   overrideInstanceFields,
-  setDayWindowCapacityOverride,
-  clearDayWindowCapacityOverride,
   listUnplannedGoalOperations,
+  createOperation,
 } from '../db/repo'
 import {
   computeDayBudget,
   computeWindowCapacity,
   describeBudgetRefusal,
+  describeBudgetOverflow,
   deriveEnergyType,
-  flattenWindowSegments,
   listTodayOperations,
+  operationTotalCost,
   placeFactorBonus,
+  systemToday,
+  checkPlanCapacity,
 } from '../db/computed'
 import type { TodayOperation, WindowCapacity } from '../db/computed'
 import { db } from '../db/schema'
 import type { EnergyCost, EnergyType, Operation, Place, State, WindowCode } from '../db/schema'
-import { localToday as today } from '../db/date'
+import { localToday } from '../db/date'
+import { QuickDateField } from './QuickDateField'
+import { addDays } from './dateUtils'
 
 /** Порядок типов фиксирован — позиция запоминается, полоса читается без подписи (см. Энергия.md). */
 const TYPE_ORDER: EnergyType[] = ['умственный', 'физический', 'социальный']
@@ -67,33 +72,43 @@ function formatWait(min: number): string {
   return `${h} ч ${m} мин`
 }
 
-interface CycleGroup {
-  cycleId: string
+interface RollupGroup {
+  key: string
   title: string
   ops: TodayOperation[]
   totalMin: number
+  totalCost: number
 }
 
 /**
- * Операции цели не сворачиваются никогда (см. задача 3, п. 4.4). Флаг
- * свёртки теперь на цикле, не на директиве (задача 5, п. 5.3) — настройка
- * стояла далеко от места, где виден её эффект. Группа из одной операции
- * не сворачивает — выводится обычной строкой (см. задача 4, п. 2.4).
+ * Операции цели не сворачиваются никогда (см. задача 3, п. 4.4). Свёртка
+ * группируется по (директива, окно), не по циклу (задача 7, часть 3):
+ * шесть бытовых циклов одной директивы в одном окне дают одну строку —
+ * иначе шесть свёрнутых строк были бы хуже развёрнутого списка. Окно —
+ * часть ключа намеренно: одноимённый цикл в разных окнах (наём тремя
+ * кусками по утру/дню/вечеру) даёт по строке на каждое окно, не одну на
+ * весь день — куски лежат в разное время суток, склеивать их через день
+ * целиком было бы нечестно ровно в том смысле, в каком запрещена
+ * операция, пересекающая границы окон. Группа из одной операции не
+ * сворачивает — выводится обычной строкой (см. задача 4, п. 2.4).
  */
-function groupByCycle(rows: TodayOperation[]) {
+function groupByRollup(rows: TodayOperation[], placeById: Map<string, Place>) {
   const individual: TodayOperation[] = []
-  const groups = new Map<string, CycleGroup>()
+  const groups = new Map<string, RollupGroup>()
   for (const row of rows) {
-    if (row.source === 'цикл' && row.cycleCollapseOnToday && row.cycleId) {
-      const g = groups.get(row.cycleId) ?? { cycleId: row.cycleId, title: row.cycleTitle ?? '', ops: [], totalMin: 0 }
+    if (row.source === 'цикл' && row.cycleCollapseOnToday && row.cycleDirectiveId !== null) {
+      const key = `${row.cycleDirectiveId}:${row.operation.window ?? ''}`
+      const g = groups.get(key) ?? { key, title: row.cycleDirectiveName ?? '', ops: [], totalMin: 0, totalCost: 0 }
       g.ops.push(row)
       g.totalMin += row.operation.durationMin ?? 0
-      groups.set(row.cycleId, g)
+      const place = row.operation.placeId ? (placeById.get(row.operation.placeId) ?? null) : null
+      g.totalCost += operationTotalCost(row.operation, place)
+      groups.set(key, g)
     } else {
       individual.push(row)
     }
   }
-  const realGroups: CycleGroup[] = []
+  const realGroups: RollupGroup[] = []
   for (const g of groups.values()) {
     if (g.ops.length === 1) individual.push(g.ops[0])
     else realGroups.push(g)
@@ -102,18 +117,33 @@ function groupByCycle(rows: TodayOperation[]) {
 }
 
 export function TodayPage() {
-  const date = today()
+  // localToday() как мгновенное значение первого рендера, systemToday()
+  // подменяет его, как только резолвится (задача 7, п. 1.6) — совпадают
+  // почти всегда, расходятся только в те несколько часов после полуночи
+  // и до начала окна «Утро», когда день системы ещё вчерашний.
+  const systemDate = useLiveQuery(() => systemToday(), [])
+  const date = systemDate ?? localToday()
   const [mode, setMode] = useState<Mode>('выполнение')
 
   // Экземпляры циклов создаются лениво, при заходе на «Сегодня» —
-  // повторный вызов на ту же дату безопасен (см. Циклы.md).
+  // повторный вызов на ту же дату безопасен (см. Циклы.md). День должен
+  // существовать раньше экземпляров: ensureInstances читает day.profile,
+  // а профиль по умолчанию для ещё не открытого дня берётся из календаря
+  // недели, не хардкода (задача 9, п. 2.4).
   useEffect(() => {
-    void ensureInstances(date)
+    void ensureDayForDate(date).then(() => ensureInstances(date))
   }, [date])
 
   const day = useLiveQuery(() => db.days.get(date), [date])
   const budget = useLiveQuery(() => computeDayBudget(date), [date])
   const refusal = useLiveQuery(() => describeBudgetRefusal(date), [date, budget])
+  // Переполнение проверяется отдельно от отказа (задача 9, часть 4):
+  // сменившееся состояние может оставить уже запланированное дороже
+  // бюджета, а не просто «впритык» — это не то же самое, что «свободно
+  // 0», и требует другой формулировки (см. describeBudgetOverflow).
+  // Реагирует на смену состояния без отдельного обработчика — она сама
+  // на useLiveQuery, которая перезапускается при любой записи в Dexie.
+  const overflow = useLiveQuery(() => describeBudgetOverflow(date), [date, budget])
   const windows = useLiveQuery(() => computeWindowCapacity(date), [date])
   const todayOps = useLiveQuery(() => listTodayOperations(date), [date])
   const places = useLiveQuery(() => db.places.toArray(), [])
@@ -140,23 +170,11 @@ export function TodayPage() {
   }
 
   async function setState(state: State) {
-    const existing = await db.days.get(date)
-    if (existing) {
-      await db.days.update(date, { state })
-    } else {
-      await db.days.put({
-        onDate: date,
-        profile: 'буднидома',
-        state,
-        energyPhysical: null,
-        energyMental: null,
-        budget: 0,
-        loadFactors: [],
-        focusOperationId: null,
-        blockedWindows: [],
-        windowCapacityOverrides: [],
-      })
-    }
+    // День мог ещё не существовать (см. эффект выше) — создаётся с
+    // профилем по календарю недели, не хардкодом «буднидома»
+    // (задача 9, п. 2.4).
+    await ensureDayForDate(date)
+    await db.days.update(date, { state })
   }
 
   const orderedBudget = budget && TYPE_ORDER.map((t) => budget.find((b) => b.type === t)!)
@@ -166,24 +184,19 @@ export function TodayPage() {
     opsByWindow.set(key, [...(opsByWindow.get(key) ?? []), row])
   }
   const anytime = opsByWindow.get('') ?? []
-  const visibleWindows = (windows ?? []).filter((w) =>
-    w.totalMin === null
-      ? (opsByWindow.get(w.code)?.length ?? 0) > 0
-      : w.totalMin > 0 || (opsByWindow.get(w.code)?.length ?? 0) > 0,
-  )
-  const windowSlots = flattenWindowSegments(visibleWindows)
+  const visibleWindows = windows ?? []
 
   function renderRows(rows: TodayOperation[], sectionKey: string) {
-    const { individual, groups } = groupByCycle(rows)
+    const { individual, groups } = groupByRollup(rows, placeById)
     return (
       <>
         {groups.map((g) => {
-          const key = `${sectionKey}:${g.cycleId}`
+          const key = `${sectionKey}:${g.key}`
           const isOpen = expanded.has(key)
           return (
             <div key={key}>
               <div className="row collapse-row" onClick={() => toggle(key)}>
-                {g.title} · {g.ops.length} {pluralDela(g.ops.length)} · {g.totalMin} мин
+                {g.title} · {g.ops.length} {pluralDela(g.ops.length)} · {g.totalMin} мин · {g.totalCost}
                 <span className="r-end">
                   <span className="car">{isOpen ? '▾' : '▸'}</span>
                 </span>
@@ -266,19 +279,37 @@ export function TodayPage() {
           <div className="tbar" key={t.type}>
             <div className="tbar-h">
               <span>{t.type}</span>
-              <span className={`free mono${t.free === 0 && t.total > 0 ? ' zero' : ''}`}>
-                {t.free} из {t.total}
+              <span className={`free mono${t.planned.free === 0 && t.total > 0 ? ' zero' : ''}`}>
+                запланировано {t.planned.free} из {t.total}
               </span>
             </div>
             <div className="tseg">
-              {t.byCycles > 0 && <span className="cy" style={{ flexGrow: t.byCycles }} />}
-              {t.byGoals > 0 && <span className="gl" style={{ flexGrow: t.byGoals }} />}
-              <span className="fr" style={{ flexGrow: Math.max(t.free, 0.0001) }} />
+              {t.planned.byCycles > 0 && <span className="cy" style={{ flexGrow: t.planned.byCycles }} />}
+              {t.planned.byGoals > 0 && <span className="gl" style={{ flexGrow: t.planned.byGoals }} />}
+              <span className="fr" style={{ flexGrow: Math.max(t.planned.free, 0.0001) }} />
+            </div>
+            {/* Обе величины видны одновременно (задача 7, часть 5): в субботу
+                утром пять бытовых дел ещё не отмечены — если бы полоса
+                считала только сделанное, бюджет выглядел бы свободнее, чем
+                есть, и поверх запланировалось бы лишнее. */}
+            <div className="r-sub mono" style={{ marginTop: 2 }}>
+              выполнено {t.total - t.actual.free} из {t.total}
             </div>
           </div>
         ))}
 
-        {refusal && <div className="hint">{refusal}</div>}
+        {/* Переполнение приоритетнее «занят циклом» (задача 9, п. 4.2/4.3):
+            обе строки описывают исчерпанный тип, но переполнение — более
+            конкретный и более срочный случай. Серым, не красным (--bad) —
+            переполнение случается по жизни (смена состояния), а не по вине. */}
+        {overflow ? (
+          <div className="hint">
+            Запланировано больше, чем есть: {overflow.type} {overflow.plannedTotal} из {overflow.total}.
+            {overflow.suggestedTitle && ` Перенести «${overflow.suggestedTitle}»?`}
+          </div>
+        ) : (
+          refusal && <div className="hint">{refusal}</div>
+        )}
       </div>
 
       {anytime.length > 0 && (
@@ -289,40 +320,18 @@ export function TodayPage() {
       )}
 
       <div className="card">
-        {windowSlots.map((slot) => {
-          const w = slot.window
-          const free = w.totalMin === null ? null : Math.max(0, w.totalMin - w.plannedKnownMin)
-
-          if (!slot.isFirst) {
-            const seg = w.segments[slot.segmentIndex]
-            return (
-              <div className="win-h" key={`${w.code}-${slot.segmentIndex}`}>
-                {`${seg.start}–${seg.end} · ${w.title} продолжение`}
-                <span className="r-end mono" style={{ fontSize: 11 }}>
-                  {free !== null && `осталось ${free} мин`}
-                </span>
-              </div>
-            )
-          }
-
-          const first = w.segments[0]
+        {visibleWindows.map((w) => {
+          const free = Math.max(0, w.totalMin - w.plannedKnownMin)
           return (
             <div key={w.code}>
               <div className="win-h">
-                {first ? `${first.start}–${first.end} · ${w.title}` : w.title}
+                {w.title}
                 <span className="r-end mono" style={{ fontSize: 11 }}>
-                  {free !== null && (
-                    <>
-                      {free} из {w.totalMin} мин свободно
-                      {w.unestimatedCount > 0 && <span className="chip warn">+{w.unestimatedCount} без оценки</span>}
-                      {w.plannedKnownMin > (w.totalMin ?? 0) && <span className="chip bad">превышено</span>}
-                    </>
-                  )}
+                  {free} из {w.totalMin} мин свободно
+                  {w.unestimatedCount > 0 && <span className="chip warn">+{w.unestimatedCount} без оценки</span>}
+                  {w.plannedKnownMin > w.totalMin && <span className="chip bad">превышено</span>}
                 </span>
               </div>
-              {mode === 'план' && free !== null && (
-                <WindowCapacityOverride key={`${w.code}-${w.overridden}`} w={w} date={date} />
-              )}
               {renderRows(opsByWindow.get(w.code) ?? [], w.code)}
             </div>
           )
@@ -335,39 +344,13 @@ export function TodayPage() {
         </div>
       )}
 
-      {mode === 'план' && <AddOperationPicker date={date} windows={windows ?? []} />}
+      {mode === 'план' && (
+        <>
+          <AddOperationPicker date={date} windows={windows ?? []} />
+          <OneOffOperationForm date={date} windows={windows ?? []} places={places ?? []} />
+        </>
+      )}
     </main>
-  )
-}
-
-function WindowCapacityOverride({ w, date }: { w: WindowCapacity; date: string }) {
-  const [value, setValue] = useState(String(w.totalMin ?? 0))
-
-  async function save() {
-    const n = Number(value)
-    if (!Number.isNaN(n) && n !== w.totalMin) await setDayWindowCapacityOverride(date, w.code, Math.max(0, n))
-  }
-
-  return (
-    <div className="row" style={{ padding: '4px 0', fontSize: 12 }}>
-      <span className="r-sub">перегрузить вместимость на сегодня</span>
-      <span className="r-end">
-        {w.overridden && <span className="chip warn">изменено на сегодня</span>}
-        <input
-          type="number"
-          min={0}
-          style={{ width: 70 }}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onBlur={save}
-        />
-        {w.overridden && (
-          <button type="button" className="btn" onClick={() => clearDayWindowCapacityOverride(date, w.code)}>
-            вернуть к профилю
-          </button>
-        )}
-      </span>
-    </div>
   )
 }
 
@@ -404,6 +387,208 @@ function AddOperationPicker({ date, windows }: { date: string; windows: WindowCa
           </span>
         </div>
       ))}
+    </div>
+  )
+}
+
+/**
+ * Разовая операция (задача 9, часть 3) — форма проще, чем у операции
+ * цели: без чек-поинта, без результата, без фазы. Владелец — зона
+ * (четвёртый владелец Operation, см. schema.ts#assertSingleOwner).
+ * Ведёт себя как обычная операция: занимает окно, тратит бюджет,
+ * отмечается (см. §3.4) — createOperation уже проверяет вместимость
+ * дня сама, отдельной проверки здесь не нужно.
+ */
+function OneOffOperationForm({
+  date,
+  windows,
+  places,
+}: {
+  date: string
+  windows: WindowCapacity[]
+  places: Place[]
+}) {
+  const zones = useLiveQuery(() => db.zones.toArray(), [])
+  const [open, setOpen] = useState(false)
+  const [title, setTitle] = useState('')
+  const [zoneId, setZoneId] = useState('')
+  const [plannedFor, setPlannedFor] = useState(date)
+  const [windowCode, setWindowCode] = useState<WindowCode | ''>('')
+  const [durationMin, setDurationMin] = useState('')
+  const [cost, setCost] = useState<EnergyCost>(2)
+  const [placeId, setPlaceId] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [warning, setWarning] = useState<string | null>(null)
+
+  if (!open) {
+    return (
+      <div className="card">
+        <button type="button" className="btn" onClick={() => setOpen(true)}>
+          + разовая операция
+        </button>
+      </div>
+    )
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (!title.trim() || !zoneId) return
+    setError(null)
+    setWarning(null)
+
+    const placeVal = placeId || null
+    const windowVal = windowCode || null
+    const durationVal = durationMin ? Number(durationMin) : null
+
+    try {
+      let warn: string | undefined
+      if (windowVal) {
+        const check = await checkPlanCapacity(
+          { energyCost: cost, durationMin: durationVal, kind: 'действие', effort: false, placeId: placeVal, cycleDayId: null },
+          plannedFor,
+          windowVal,
+        )
+        warn = check.warning
+      }
+      await createOperation({
+        checkpointId: null,
+        cycleDayId: null,
+        procStepId: null,
+        zoneId,
+        placeId: placeVal,
+        contactId: null,
+        code: title.trim().slice(0, 2).toUpperCase(),
+        title: title.trim(),
+        kind: 'действие',
+        status: 'не_начата',
+        energyCost: cost,
+        precision: false,
+        effort: false,
+        microVersion: null,
+        afterId: null,
+        notBeforeMin: null,
+        templateOpId: null,
+        overrideKind: 'нет',
+        instanceNote: null,
+        energyTypeOverride: null,
+        tags: [],
+        plannedFor,
+        doneAt: null,
+        doneAtTs: null,
+        window: windowVal,
+        durationMin: durationVal,
+        durationActualMin: null,
+      })
+      setTitle('')
+      setZoneId('')
+      setDurationMin('')
+      setPlaceId('')
+      setWindowCode('')
+      setCost(2)
+      setWarning(warn ?? null)
+      setOpen(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="card-h">
+        <h3>Разовая операция</h3>
+        <button type="button" className="btn" onClick={() => setOpen(false)}>
+          свернуть
+        </button>
+      </div>
+      <form onSubmit={submit} style={{ maxWidth: 480 }}>
+        <div className="field">
+          <label className="f-l" htmlFor="oo-title">Название</label>
+          <input id="oo-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} />
+        </div>
+        <div className="field">
+          <label className="f-l" htmlFor="oo-zone">Зона</label>
+          <select id="oo-zone" value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
+            <option value="">выбрать</option>
+            {(zones ?? []).map((z) => (
+              <option key={z.id} value={z.id}>{z.name}</option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <span className="f-l">Дата</span>
+          <QuickDateField
+            value={plannedFor}
+            onChange={setPlannedFor}
+            options={[
+              { label: 'сегодня', value: date },
+              { label: 'завтра', value: addDays(date, 1) },
+              { label: '+3 дня', value: addDays(date, 3) },
+            ]}
+          />
+        </div>
+        <div className="field-row">
+          <div>
+            <label className="f-l" htmlFor="oo-window">Окно</label>
+            <select
+              id="oo-window"
+              value={windowCode}
+              onChange={(e) => setWindowCode(e.target.value as WindowCode | '')}
+            >
+              <option value="">в любое время</option>
+              {windows.map((w) => (
+                <option key={w.code} value={w.code}>{w.title}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="f-l" htmlFor="oo-duration">Сколько минут</label>
+            <input
+              id="oo-duration"
+              type="number"
+              min={1}
+              value={durationMin}
+              onChange={(e) => setDurationMin(e.target.value)}
+            />
+          </div>
+        </div>
+        <div className="field">
+          <span className="f-l">Сколько сил</span>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {COST_LABELS.map(({ cost: c, label }) => (
+              <button
+                key={c}
+                type="button"
+                className={`btn${cost === c ? ' p' : ''}`}
+                onClick={() => setCost(c)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="field">
+          <label className="f-l" htmlFor="oo-place">Место</label>
+          <select id="oo-place" value={placeId} onChange={(e) => setPlaceId(e.target.value)}>
+            <option value="">не выбрано</option>
+            {places.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </div>
+        <button className="btn p" type="submit" disabled={!title.trim() || !zoneId}>
+          Добавить операцию
+        </button>
+      </form>
+      {error && (
+        <div className="hint" style={{ borderLeftColor: 'var(--bad)' }}>
+          {error}
+        </div>
+      )}
+      {warning && (
+        <div className="hint" style={{ borderLeftColor: 'var(--warn)' }}>
+          {warning}
+        </div>
+      )}
     </div>
   )
 }
@@ -494,12 +679,16 @@ function OperationRow({
 function GoalOpEditForm({ op, windows, onDone }: { op: Operation; windows: WindowCapacity[]; onDone: () => void }) {
   const [window, setWindow] = useState<WindowCode | ''>(op.window ?? '')
   const [durationMin, setDurationMin] = useState(op.durationMin === null ? '' : String(op.durationMin))
+  const [durationActualMin, setDurationActualMin] = useState(
+    op.durationActualMin === null ? '' : String(op.durationActualMin),
+  )
 
   async function save(e: FormEvent) {
     e.preventDefault()
     await updateOperation(op.id, {
       window: window || null,
       durationMin: durationMin === '' ? null : Number(durationMin),
+      durationActualMin: durationActualMin === '' ? null : Number(durationActualMin),
     })
     onDone()
   }
@@ -522,6 +711,15 @@ function GoalOpEditForm({ op, windows, onDone }: { op: Operation; windows: Windo
         <label className="f-l">Сколько минут</label>
         <input type="number" min={0} value={durationMin} onChange={(e) => setDurationMin(e.target.value)} />
       </div>
+      <div>
+        <label className="f-l">Сколько заняло по факту</label>
+        <input
+          type="number"
+          min={0}
+          value={durationActualMin}
+          onChange={(e) => setDurationActualMin(e.target.value)}
+        />
+      </div>
       <button className="btn p" type="submit">Сохранить</button>
     </form>
   )
@@ -536,10 +734,25 @@ function InstanceEditForm({
   onDone: () => void
   onRevert?: () => void
 }) {
+  const [title, setTitle] = useState(op.title)
   const [durationMin, setDurationMin] = useState(op.durationMin === null ? '' : String(op.durationMin))
+  const [durationActualMin, setDurationActualMin] = useState(
+    op.durationActualMin === null ? '' : String(op.durationActualMin),
+  )
   const [cost, setCost] = useState<EnergyCost>(op.energyCost)
   const [effort, setEffort] = useState(op.effort)
   const [note, setNote] = useState(op.instanceNote ?? '')
+
+  /**
+   * Название редактируется в режиме «план» отдельно от остальных полей
+   * (задача 7, часть 4) — сохраняется на blur, тем же принципом, что
+   * заголовок операции шаблона на RhythmsPage. 'замена' — операция
+   * экземпляра, шаблон (CycleOp) не трогает.
+   */
+  async function saveTitle() {
+    if (!op.cycleDayId || title.trim() === '' || title === op.title) return
+    await overrideInstanceOp(op.cycleDayId, op.id, 'замена', title.trim())
+  }
 
   async function save(e: FormEvent) {
     e.preventDefault()
@@ -550,6 +763,12 @@ function InstanceEditForm({
       effort,
       instanceNote: note.trim() || null,
     })
+    // Факт — не перегрузка шаблона, отдельная запись без overrideKind
+    // (см. задача 7, п. 6.2): иначе трижды заполненный факт ошибочно
+    // засчитался бы в streak «перегрузки» и предложил бы менять шаблон.
+    await updateOperation(op.id, {
+      durationActualMin: durationActualMin === '' ? null : Number(durationActualMin),
+    })
     onDone()
   }
 
@@ -558,10 +777,23 @@ function InstanceEditForm({
       onSubmit={save}
       style={{ padding: '8px 0 10px 20px', borderBottom: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}
     >
+      <div>
+        <label className="f-l">Название на сегодня</label>
+        <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} />
+      </div>
       <div className="field-row">
         <div>
           <label className="f-l">Сколько минут</label>
           <input type="number" min={0} value={durationMin} onChange={(e) => setDurationMin(e.target.value)} />
+        </div>
+        <div>
+          <label className="f-l">Сколько заняло по факту</label>
+          <input
+            type="number"
+            min={0}
+            value={durationActualMin}
+            onChange={(e) => setDurationActualMin(e.target.value)}
+          />
         </div>
         <div>
           <label className="f-l" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>

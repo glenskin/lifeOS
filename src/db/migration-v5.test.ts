@@ -31,7 +31,7 @@
 import { describe, expect, it } from 'vitest'
 import Dexie from 'dexie'
 import { db } from './schema'
-import type { Operation, ProfileWindow, Settings } from './schema'
+import type { Operation, Settings } from './schema'
 
 describe('миграция v4 → v5', () => {
   it('переносит вместимость окон в profileWindows, засевает settings, добавляет поля операции', async () => {
@@ -129,16 +129,11 @@ describe('миграция v4 → v5', () => {
     expect(window).not.toHaveProperty('blockedByDefault')
     expect(window).not.toHaveProperty('capacityMin')
 
-    // v5 копирует старое единое число (25 у «утро», 0 у «работа») во все
-    // пять профилей одинаково — v7 распознаёт эту однородность как
-    // сигнатуру артефакта миграции и обнуляет её (задача 6, часть 1.3/1.4).
-    const profiles: Array<ProfileWindow['profile']> = ['буднидома', 'будниофис', 'выходные', 'отпуск', 'дистанция3']
-    for (const profile of profiles) {
-      const pw = (await db.profileWindows.get([profile, 'утро'])) as ProfileWindow
-      expect(pw?.capacityMin).toBeNull()
-      const pwWork = (await db.profileWindows.get([profile, 'работа'])) as ProfileWindow
-      expect(pwWork?.capacityMin).toBeNull()
-    }
+    // profileWindows — таблица версий 5–7, удалена целиком миграцией v8
+    // (задача 7, п. 1.1): вместимость окна стала его длиной, а не
+    // свойством пары (профиль, окно). Открытие через db прогоняет и v8,
+    // так что промежуточное состояние profileWindows больше не
+    // наблюдаемо здесь — своя проверка на её удаление в migration-v8.test.ts.
 
     const settings = (await db.settings.get('singleton')) as Settings
     // v5 засевает 'сенсорный', но открытие через актуальный db тут же

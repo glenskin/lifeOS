@@ -5,32 +5,27 @@
  * неизвестной по времени, а не «занимает 30 минут» — этот дефолт
  * (LIMITS.defaultDurationMin) участвует только в оценке риска
  * (warning), не в отказе.
+ *
+ * С задачи 7 вместимость окна — его длина (end − start), одна и та же
+ * во всех профилях: профили расходятся не вместимостью окна, а тем,
+ * какие циклы в него попадают (см. Время.md, часть 1).
  */
 
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db, LIMITS } from './schema'
 import type { Goal, Checkpoint, Operation, Day } from './schema'
-import { WINDOWS, PROFILE_WINDOWS } from './seed'
+import { WINDOWS } from './seed'
 import {
   createGoal,
   createCheckpoint,
   createOperation,
   updateOperation,
   getOperation,
-  setDayWindowCapacityOverride,
-  clearDayWindowCapacityOverride,
   createCycle,
   createCycleOp,
   ensureInstances,
 } from './repo'
-import {
-  computeWindowCapacity,
-  computeDayBudget,
-  canPlanOperation,
-  shouldCheckPlanning,
-  flattenWindowSegments,
-} from './computed'
-import type { WindowCapacity } from './computed'
+import { computeWindowCapacity, computeDayBudget, canPlanOperation, shouldCheckPlanning } from './computed'
 
 beforeEach(async () => {
   await Promise.all([
@@ -39,15 +34,17 @@ beforeEach(async () => {
     db.operations.clear(),
     db.days.clear(),
     db.windows.clear(),
-    db.profileWindows.clear(),
+    db.cycles.clear(),
+    db.cycleOps.clear(),
+    db.cycleInstances.clear(),
   ])
   await db.windows.bulkPut(WINDOWS)
-  await db.profileWindows.bulkPut(PROFILE_WINDOWS)
 })
 
 function goalInput(overrides: Partial<Goal> = {}): Omit<Goal, 'id'> {
   return {
     directiveId: 1,
+    zoneId: null,
     title: 'Тестовая цель',
     essence: '',
     status: 'планируется',
@@ -84,6 +81,7 @@ function operationInput(
     checkpointId,
     cycleDayId: null,
     procStepId: null,
+    zoneId: null,
     placeId: null,
     contactId: null,
     code: 'op-1',
@@ -116,7 +114,16 @@ async function newCheckpointId(): Promise<string> {
   return createCheckpoint(checkpointInput(goalId))
 }
 
-describe('вместимость окна', () => {
+describe('вместимость окна — фиксированная длина, одна и та же во всех профилях', () => {
+  it('утро 240, день 360, вечер 240, ночь 600 — вне зависимости от профиля дня', async () => {
+    const capacities = await computeWindowCapacity('2026-03-11')
+    const byCode = new Map(capacities.map((c) => [c.code, c.totalMin]))
+    expect(byCode.get('утро')).toBe(240)
+    expect(byCode.get('день')).toBe(360)
+    expect(byCode.get('вечер')).toBe(240)
+    expect(byCode.get('ночь')).toBe(600)
+  })
+
   it('известные и неизвестные операции считаются раздельно', async () => {
     const cpId = await newCheckpointId()
     const onDate = '2026-03-09'
@@ -134,7 +141,6 @@ describe('вместимость окна', () => {
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
-      windowCapacityOverrides: [],
     })
 
     await createOperation(
@@ -156,71 +162,46 @@ describe('вместимость окна', () => {
     expect(evening?.plannedUnknownMin).toBe(3 * LIMITS.defaultDurationMin)
   })
 
-  it('рабочее окно вмещает ровно восьмичасовой рабочий день в профиле «буднидома»', async () => {
-    // Дня нет — вместимость выводится из профиля «буднидома» (см. п. 1.2).
-    // С задачи 6 наём вошёл циклом с операцией 480 мин внутри этого окна —
-    // вместимость больше не 0 («занято» как флаг), а точно 480: свободное
-    // считается как остаток окна за вычетом операции (см. Время.md,
-    // задача 6, часть 5.3).
-    const capacities = await computeWindowCapacity('2026-03-11')
-    const work = capacities.find((c) => c.code === 'работа')
-    expect(work?.totalMin).toBe(480)
-  })
+  it('вместимость окна одинакова в разных профилях — расходятся циклы, не длина окна', async () => {
+    const before = (await computeWindowCapacity('2026-03-11')).find((c) => c.code === 'вечер')
 
-  it('окно «дорога_туда» отсутствует (вместимость 0) в профиле «буднидома» — дома дороги нет', async () => {
-    const capacities = await computeWindowCapacity('2026-03-11')
-    const commute = capacities.find((c) => c.code === 'дорога_туда')
-    expect(commute?.totalMin).toBe(0)
-  })
-
-  it('профиль «отпуск» освобождает рабочее окно', async () => {
-    const day: Day = {
+    await db.days.put({
       onDate: '2026-03-12',
       profile: 'отпуск',
       state: 'обычное',
       energyPhysical: null,
       energyMental: null,
-      budget: 18,
+      budget: 0,
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
-      windowCapacityOverrides: [],
-    }
-    await db.days.put(day)
+    })
+    const after = (await computeWindowCapacity('2026-03-12')).find((c) => c.code === 'вечер')
 
-    const capacities = await computeWindowCapacity('2026-03-12')
-    const work = capacities.find((c) => c.code === 'работа')
-    expect(work?.totalMin).toBeGreaterThan(0)
+    expect(after?.totalMin).toBe(before?.totalMin)
+  })
+
+  it('окна возвращаются в порядке времени начала: утро, день, вечер, ночь', async () => {
+    const capacities = await computeWindowCapacity('2026-04-07')
+    expect(capacities.map((c) => c.code)).toEqual(['утро', 'день', 'вечер', 'ночь'])
   })
 })
 
 describe('canPlanOperation — обе проверки: энергия и время', () => {
-  it('операция не планируется в окно с нулевой вместимостью в сегодняшнем профиле', async () => {
-    const cpId = await newCheckpointId()
-    const opId = await createOperation(operationInput(cpId, { energyCost: 1, durationMin: 10 }))
-
-    // «Дорога туда» отсутствует в профиле буднидома (дома дороги нет) —
-    // вместимость 0 (см. задача 4, п. 1.2/2.3), а не отдельный флаг
-    // «занято»: capacity=0 сама по себе и есть отказ.
-    const result = await canPlanOperation(opId, '2026-03-13', 'дорога_туда')
-    expect(result.ok).toBe(false)
-    expect(result.reason).toMatch(/нет в сегодняшнем профиле/)
-  })
-
-  it('операция цели не планируется в «работа», уже полностью занятое операцией найма (задача 6, часть 5.3)', async () => {
+  it('операция цели не планируется в окно, уже полностью занятое операцией цикла (задача 7)', async () => {
     const cpId = await newCheckpointId()
     const onDate = '2026-03-13'
 
     const cycleId = await createCycle({
       directiveId: 3,
+      zoneId: 'zone-test',
       code: 'н',
       title: 'Наём',
-      periodicity: { kind: 'ежедневно' },
-      window: 'работа',
+      periodicity: { kind: 'без_ограничения' },
+      window: 'день',
       dependsOnCycleId: null,
       tracked: false,
       placeId: null,
-      physicalActivity: false,
       paused: false,
       collapseOnToday: false,
       profiles: [],
@@ -232,17 +213,18 @@ describe('canPlanOperation — обе проверки: энергия и вре
       energyCost: 2,
       effort: false,
       microVersion: null,
-      durationMin: 480,
+      durationMin: 360,
       idx: 0,
       window: null,
+      placeId: null,
     })
 
     // Экземпляр цикла найма на сегодня занимает всю вместимость окна
-    // «работа» (480 мин) — остатка для операции цели уже нет.
+    // «день» (360 мин) — остатка для операции цели уже нет.
     await ensureInstances(onDate)
     const opId = await createOperation(operationInput(cpId, { energyCost: 1, durationMin: 10 }))
 
-    const result = await canPlanOperation(opId, onDate, 'работа')
+    const result = await canPlanOperation(opId, onDate, 'день')
     expect(result.ok).toBe(false)
     expect(result.reason).toMatch(/минут/)
   })
@@ -251,19 +233,15 @@ describe('canPlanOperation — обе проверки: энергия и вре
     const cpId = await newCheckpointId()
     const onDate = '2026-03-14'
 
-    // Окно «поздний_вечер» — свободная вместимость 40 минут (задаётся
-    // настройкой окна, не длиной интервала — см. задача 3, п. 4.2), 30
-    // уже точно заняты другой операцией. «Обед» с задачи 5 (п. 1.4) не
-    // отслеживается вовсе — для проверки блокировки по минутам нужно
-    // отслеживаемое окно.
+    // «Вечер» — 240 минут, 230 уже точно заняты другой операцией.
     await createOperation(
-      operationInput(cpId, { code: 'op-busy', plannedFor: onDate, window: 'поздний_вечер', durationMin: 30 }),
+      operationInput(cpId, { code: 'op-busy', plannedFor: onDate, window: 'вечер', durationMin: 230 }),
     )
     const opId = await createOperation(
       operationInput(cpId, { code: 'op-new', energyCost: 1, durationMin: 20 }),
     )
 
-    const result = await canPlanOperation(opId, onDate, 'поздний_вечер')
+    const result = await canPlanOperation(opId, onDate, 'вечер')
     expect(result.ok).toBe(false)
     expect(result.reason).toMatch(/минут/)
   })
@@ -272,9 +250,9 @@ describe('canPlanOperation — обе проверки: энергия и вре
     const cpId = await newCheckpointId()
     const onDate = '2026-03-17'
 
-    // Профиль «отпуск» — умственный бюджет типа шире (round(2×2×1.8×1.0)=7),
-    // чтобы пять операций стоимостью 1 не упёрлись в него раньше времени:
-    // тест проверяет предупреждение по времени, а не отказ по энергии.
+    // Профиль «отпуск» — умственный бюджет шире, чтобы восемь операций
+    // стоимостью 1 не упёрлись в него раньше времени: тест проверяет
+    // предупреждение по времени, а не отказ по энергии.
     await db.days.put({
       onDate,
       profile: 'отпуск',
@@ -285,20 +263,20 @@ describe('canPlanOperation — обе проверки: энергия и вре
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
-      windowCapacityOverrides: [],
     })
 
-    // Окно «вечер» — 150 минут. Четыре операции без оценки уже
-    // «съедают» 4×30=120 по грубой прикидке, но это не факт.
-    for (const code of ['u1', 'u2', 'u3', 'u4']) {
+    // «Вечер» — 240 минут. Семь операций без оценки «съедают» 7×30=210
+    // по грубой прикидке, но это не факт. Стоимость 0 — тест проверяет
+    // только время, энергобюджет тут не при чём.
+    for (const code of ['u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7']) {
       await createOperation(
-        operationInput(cpId, { code, plannedFor: onDate, window: 'вечер', durationMin: null }),
+        operationInput(cpId, { code, energyCost: 0, plannedFor: onDate, window: 'вечер', durationMin: null }),
       )
     }
-    // Известно точно: 40 минут. 40 + 120 (оценка) = 160 > 150, но
-    // 40 само по себе в 150 укладывается — превышение не гарантировано.
+    // Известно точно: 40 минут — само по себе укладывается в 240,
+    // превышение не гарантировано.
     const opId = await createOperation(
-      operationInput(cpId, { code: 'op-new', energyCost: 1, durationMin: 40 }),
+      operationInput(cpId, { code: 'op-new', energyCost: 0, durationMin: 40 }),
     )
 
     const result = await canPlanOperation(opId, onDate, 'вечер')
@@ -320,8 +298,7 @@ describe('canPlanOperation — обе проверки: энергия и вре
       budget: 4,
       loadFactors: [],
       focusOperationId: null,
-      blockedWindows: ['дорога_туда', 'работа', 'обед', 'дорога_обратно', 'поздний_вечер'],
-      windowCapacityOverrides: [],
+      blockedWindows: [],
     }
     await db.days.put(day)
 
@@ -341,7 +318,7 @@ describe('canPlanOperation — обе проверки: энергия и вре
       operationInput(cpId, { code: 'op-new', energyCost: 1, durationMin: 20 }),
     )
 
-    // «Вечер» не заблокирован при болезни и не занят по времени.
+    // «Вечер» не занят по времени — отказ должен быть по энергии.
     const result = await canPlanOperation(opId, onDate, 'вечер')
     expect(result.ok).toBe(false)
     // Формулировка задаётся спецификацией (Энергия.md), не подгоняется
@@ -377,6 +354,7 @@ describe('shouldCheckPlanning — когда проверять при обно�
       checkpointId: 'cp-1',
       cycleDayId: null,
       procStepId: null,
+      zoneId: null,
       placeId: null,
       contactId: null,
       code: 'op-1',
@@ -391,8 +369,8 @@ describe('shouldCheckPlanning — когда проверять при обно�
       notBeforeMin: null,
       templateOpId: null,
       overrideKind: 'нет',
-    instanceNote: null,
-    energyTypeOverride: null,
+      instanceNote: null,
+      energyTypeOverride: null,
       tags: [],
       plannedFor: '2026-03-20',
       doneAt: null,
@@ -437,7 +415,7 @@ describe('shouldCheckPlanning — когда проверять при обно�
   })
 
   it('проверяет смену окна при непустом plannedFor', () => {
-    expect(shouldCheckPlanning(baseOp(), { window: 'обед' })).toBe(true)
+    expect(shouldCheckPlanning(baseOp(), { window: 'ночь' })).toBe(true)
   })
 
   it('проверяет увеличение стоимости у уже запланированной операции', () => {
@@ -463,7 +441,6 @@ describe('repo.updateOperation — проверка планирования в�
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
-      windowCapacityOverrides: [],
     })
 
     // Умственный бюджет буднидома×обычное = round(2×2×1×1) = 4. Оба
@@ -477,7 +454,7 @@ describe('repo.updateOperation — проверка планирования в�
 
     const budget = await computeDayBudget(onDate)
     const mental = budget.find((t) => t.type === 'умственный')!
-    expect(mental.byGoals).toBeGreaterThan(mental.total)
+    expect(mental.planned.byGoals).toBeGreaterThan(mental.total)
 
     await expect(updateOperation(opId, { status: 'выполнена' })).resolves.toBeUndefined()
     expect((await getOperation(opId))?.status).toBe('выполнена')
@@ -488,7 +465,7 @@ describe('repo.updateOperation — проверка планирования в�
     const opId = await createOperation(
       // Снятие с дня не проверяется вовсе (shouldCheckPlanning) — окно
       // и его вместимость здесь не имеют значения.
-      operationInput(cpId, { energyCost: 3, plannedFor: '2026-03-23', window: 'обед', durationMin: 35 }),
+      operationInput(cpId, { energyCost: 3, plannedFor: '2026-03-23', window: 'вечер', durationMin: 35 }),
     )
 
     await expect(updateOperation(opId, { plannedFor: null })).resolves.toBeUndefined()
@@ -508,7 +485,6 @@ describe('repo.updateOperation — проверка планирования в�
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
-      windowCapacityOverrides: [],
     })
 
     // Обе операции без вида «контакт» и без места — тип умственный.
@@ -517,7 +493,7 @@ describe('repo.updateOperation — проверка планирования в�
       operationInput(cpId, { energyCost: 2, plannedFor: onDate, window: 'вечер', durationMin: 20 }),
     )
     await createOperation(
-      operationInput(cpId, { code: 'op-2', energyCost: 2, plannedFor: onDate, window: 'обед', durationMin: 10 }),
+      operationInput(cpId, { code: 'op-2', energyCost: 2, plannedFor: onDate, window: 'ночь', durationMin: 10 }),
     )
 
     // Собственный текущий след opId (2) исключается из базы — но даже
@@ -538,7 +514,6 @@ describe('repo.updateOperation — проверка планирования в�
       loadFactors: [],
       focusOperationId: null,
       blockedWindows: [],
-      windowCapacityOverrides: [],
     })
 
     const opId = await createOperation(
@@ -553,15 +528,14 @@ describe('repo.updateOperation — проверка планирования в�
     const cpId = await newCheckpointId()
     const day2 = '2026-03-28'
 
-    // «Вечер» буднидома вмещает 100 минут — на day2 уже точно заняты
-    // все 100 другой операцией.
+    // «Вечер» — 240 минут, на day2 уже точно заняты все 240 другой операцией.
     await createOperation(
       operationInput(cpId, {
         code: 'op-busy-day2',
         energyCost: 1,
         plannedFor: day2,
         window: 'вечер',
-        durationMin: 100,
+        durationMin: 240,
       }),
     )
 
@@ -571,164 +545,5 @@ describe('repo.updateOperation — проверка планирования в�
 
     // На новый день «вечер» уже занят другой операцией — перенос должен отклониться.
     await expect(updateOperation(opId, { plannedFor: day2 })).rejects.toThrow()
-  })
-})
-
-describe('вместимость не отслеживается (задача 5, п. 1.4)', () => {
-  it('окно без отслеживаемой вместимости никогда не блокирует по времени', async () => {
-    const cpId = await newCheckpointId()
-    const onDate = '2026-04-01'
-
-    // «Обед» в буднидома — null (см. seed.ts PROFILE_CAPACITY): время
-    // целиком твоё, урывать нечего. Любая длительность укладывается.
-    await createOperation(
-      operationInput(cpId, { code: 'op-busy', plannedFor: onDate, window: 'обед', durationMin: 1000 }),
-    )
-    const opId = await createOperation(
-      operationInput(cpId, { code: 'op-new', energyCost: 1, durationMin: 500 }),
-    )
-
-    const result = await canPlanOperation(opId, onDate, 'обед')
-    expect(result.ok).toBe(true)
-    expect(result.warning).toBeUndefined()
-  })
-
-  it('computeWindowCapacity отдаёт totalMin = null для нетрекаемого окна', async () => {
-    const capacities = await computeWindowCapacity('2026-04-02')
-    const lunch = capacities.find((c) => c.code === 'обед')
-    expect(lunch?.totalMin).toBeNull()
-  })
-
-  /**
-   * Живой баг из отчёта (задача 6, п. 1.4): «Подъём 0 из 21, ПРЕВЫШЕНО»
-   * при единственной операции «Зарядка» на 25 минут. Обнаружено при
-   * проверке в браузере — day.windowCapacityOverrides хранит
-   * устаревшую перегрузку (21) для «утро», окно при этом нетрекаемое
-   * на уровне профиля. Перегрузка не может вернуть вместимость тому,
-   * чего не существует — untracked побеждает даже настоящий override.
-   */
-  it('устаревшая перегрузка дня не возвращает вместимость нетрекаемому окну', async () => {
-    const onDate = '2026-04-08'
-    await setDayWindowCapacityOverride(onDate, 'утро', 21)
-
-    const capacities = await computeWindowCapacity(onDate)
-    const morning = capacities.find((c) => c.code === 'утро')
-    expect(morning?.totalMin).toBeNull()
-    expect(morning?.overridden).toBe(false)
-  })
-})
-
-describe('перегрузка вместимости окна на сегодня (задача 5, п. 2.7)', () => {
-  it('setDayWindowCapacityOverride перекрывает профильное значение и помечает overridden', async () => {
-    const before = (await computeWindowCapacity('2026-04-03')).find((c) => c.code === 'работа')
-    expect(before?.totalMin).toBe(480)
-    expect(before?.overridden).toBe(false)
-
-    await setDayWindowCapacityOverride('2026-04-03', 'работа', 20)
-
-    const after = (await computeWindowCapacity('2026-04-03')).find((c) => c.code === 'работа')
-    expect(after?.totalMin).toBe(20)
-    expect(after?.overridden).toBe(true)
-  })
-
-  it('clearDayWindowCapacityOverride возвращает значение профиля, не трогая другие окна', async () => {
-    await setDayWindowCapacityOverride('2026-04-04', 'работа', 20)
-    await setDayWindowCapacityOverride('2026-04-04', 'вечер', 15)
-
-    await clearDayWindowCapacityOverride('2026-04-04', 'работа')
-
-    const capacities = await computeWindowCapacity('2026-04-04')
-    const work = capacities.find((c) => c.code === 'работа')
-    const evening = capacities.find((c) => c.code === 'вечер')
-    expect(work?.totalMin).toBe(480)
-    expect(work?.overridden).toBe(false)
-    expect(evening?.totalMin).toBe(15)
-    expect(evening?.overridden).toBe(true)
-  })
-
-  it('перегрузка не меняет вместимость профиля для других дней', async () => {
-    await setDayWindowCapacityOverride('2026-04-05', 'работа', 90)
-
-    const otherDay = (await computeWindowCapacity('2026-04-06')).find((c) => c.code === 'работа')
-    expect(otherDay?.totalMin).toBe(480)
-    expect(otherDay?.overridden).toBe(false)
-  })
-})
-
-describe('порядок окон по времени с idx-фолбэком (задача 5, п. 2.6)', () => {
-  it('окна с сегментами идут по времени начала, окна без сегментов — в хвосте по idx', async () => {
-    const capacities = await computeWindowCapacity('2026-04-07')
-    const timed = capacities.filter((c) => c.segments.length > 0)
-    const untimed = capacities.filter((c) => c.segments.length === 0)
-
-    const minutes = timed.map((c) => {
-      const [h, m] = c.segments[0].start.split(':').map(Number)
-      return h * 60 + m
-    })
-    expect(minutes).toEqual([...minutes].sort((a, b) => a - b))
-
-    // «День» — без сегментов в сиде, должен оказаться в хвосте.
-    const lastTimedIdx = capacities.indexOf(timed[timed.length - 1])
-    const dayWindowIdx = capacities.findIndex((c) => c.code === 'день')
-    expect(dayWindowIdx).toBeGreaterThan(lastTimedIdx)
-    expect(untimed.map((c) => c.idx)).toEqual([...untimed.map((c) => c.idx)].sort((a, b) => a - b))
-  })
-})
-
-describe('flattenWindowSegments — порядок отрезков по собственному времени (задача 6, часть 1.2)', () => {
-  function windowCapacity(overrides: Partial<WindowCapacity> & Pick<WindowCapacity, 'code' | 'title'>): WindowCapacity {
-    return {
-      idx: 0,
-      totalMin: null,
-      plannedKnownMin: 0,
-      plannedUnknownMin: 0,
-      unestimatedCount: 0,
-      segments: [],
-      overridden: false,
-      ...overrides,
-    }
-  }
-
-  it('прерванное окно выводится в порядке Рабочее · Обед · Рабочее продолжение', () => {
-    // Точное воспроизведение бага из отчёта: «Рабочее» 11:00–13:00 и
-    // 14:00–19:00, «Обед» 13:00–14:00 между ними. Раньше продолжение
-    // окна наследовало место в списке от первого отрезка того же окна
-    // (11:00) и оказывалось перед «Обедом» — правильный порядок
-    // сортирует каждый отрезок по его собственному времени начала.
-    const work = windowCapacity({
-      code: 'работа',
-      title: 'Рабочее',
-      idx: 0,
-      segments: [
-        { start: '11:00', end: '13:00' },
-        { start: '14:00', end: '19:00' },
-      ],
-    })
-    const lunch = windowCapacity({
-      code: 'обед',
-      title: 'Обед',
-      idx: 1,
-      segments: [{ start: '13:00', end: '14:00' }],
-    })
-
-    const slots = flattenWindowSegments([work, lunch])
-
-    expect(slots.map((s) => `${s.window.code}#${s.segmentIndex}`)).toEqual([
-      'работа#0',
-      'обед#0',
-      'работа#1',
-    ])
-    expect(slots[0].isFirst).toBe(true)
-    expect(slots[1].isFirst).toBe(true)
-    expect(slots[2].isFirst).toBe(false)
-  })
-
-  it('окна без сегментов уходят в хвост по idx, как и раньше', () => {
-    const timed = windowCapacity({ code: 'утро', title: 'Подъём', idx: 0, segments: [{ start: '07:00', end: '07:45' }] })
-    const untimed = windowCapacity({ code: 'день', title: 'День', idx: 1, segments: [] })
-
-    const slots = flattenWindowSegments([untimed, timed])
-
-    expect(slots.map((s) => s.window.code)).toEqual(['утро', 'день'])
   })
 })
