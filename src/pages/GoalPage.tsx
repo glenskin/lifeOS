@@ -18,6 +18,9 @@ import { checkPlanCapacity, cascadeFallsThrough, deriveEnergyType, systemToday }
 import { localToday } from '../db/date'
 import { QuickDateField } from './QuickDateField'
 import { addDays, addMonths } from './dateUtils'
+import type { Checkpoint } from '../db/schema'
+import type { NeedsByCheckpoint } from './GoalResources'
+import { AvailabilityCard, CheckpointResourcesSection, ResourcesSummaryCard } from './GoalResources'
 
 const INFLUENCES: Influence[] = ['улучшение', 'поддержание', 'предотвращение']
 const KINDS: OperationKind[] = ['действие', 'контакт', 'ожидание']
@@ -203,6 +206,13 @@ function GoalDetail({ id }: { id: string }) {
   )
   const zoneId = goal?.zoneId
   const zone = useLiveQuery(() => (zoneId ? db.zones.get(zoneId) : undefined), [zoneId])
+  const checkpoints = useLiveQuery(() => listCheckpointsByGoal(id), [id])
+  // Ресурсы цели — шаг 1, интерфейс на заглушках (ЗАДАЧА_ресурсы_цели_шаг1.md):
+  // записи потребности живут только тут, ничего не сохраняется в БД.
+  const [needsByCheckpoint, setNeedsByCheckpoint] = useState<NeedsByCheckpoint>({})
+  function setCheckpointNeeds(checkpointId: string, next: NeedsByCheckpoint[string]) {
+    setNeedsByCheckpoint((prev) => ({ ...prev, [checkpointId]: next }))
+  }
 
   if (!goal) {
     return (
@@ -226,13 +236,29 @@ function GoalDetail({ id }: { id: string }) {
         </div>
       </div>
 
-      <CheckpointsCard goalId={id} />
+      <CheckpointsCard
+        goalId={id}
+        checkpoints={checkpoints ?? []}
+        needsByCheckpoint={needsByCheckpoint}
+        onCheckpointNeedsChange={setCheckpointNeeds}
+      />
+      <AvailabilityCard needsByCheckpoint={needsByCheckpoint} />
+      <ResourcesSummaryCard checkpoints={checkpoints ?? []} needsByCheckpoint={needsByCheckpoint} />
     </main>
   )
 }
 
-function CheckpointsCard({ goalId }: { goalId: string }) {
-  const checkpoints = useLiveQuery(() => listCheckpointsByGoal(goalId), [goalId])
+function CheckpointsCard({
+  goalId,
+  checkpoints,
+  needsByCheckpoint,
+  onCheckpointNeedsChange,
+}: {
+  goalId: string
+  checkpoints: Checkpoint[]
+  needsByCheckpoint: NeedsByCheckpoint
+  onCheckpointNeedsChange: (checkpointId: string, next: NeedsByCheckpoint[string]) => void
+}) {
   const systemDate = useLiveQuery(() => systemToday(), [])
   const today = () => systemDate ?? localToday()
   const [title, setTitle] = useState('')
@@ -243,7 +269,7 @@ function CheckpointsCard({ goalId }: { goalId: string }) {
     if (!title.trim()) return
     await createCheckpoint({
       goalId,
-      idx: checkpoints?.length ?? 0,
+      idx: checkpoints.length,
       title: title.trim(),
       plannedAt: plannedAt || null,
       actualAt: null,
@@ -259,7 +285,7 @@ function CheckpointsCard({ goalId }: { goalId: string }) {
         <h3>Чек-поинты</h3>
       </div>
 
-      {checkpoints && checkpoints.length > 0 ? (
+      {checkpoints.length > 0 ? (
         checkpoints.map((cp) => (
           <div key={cp.id}>
             <div className="row">
@@ -270,6 +296,10 @@ function CheckpointsCard({ goalId }: { goalId: string }) {
               <span className="r-end">{cp.plannedAt && <span className="mono">{cp.plannedAt}</span>}</span>
             </div>
             <OperationsBlock checkpointId={cp.id} />
+            <CheckpointResourcesSection
+              needs={needsByCheckpoint[cp.id] ?? []}
+              onChange={(next) => onCheckpointNeedsChange(cp.id, next)}
+            />
           </div>
         ))
       ) : (
