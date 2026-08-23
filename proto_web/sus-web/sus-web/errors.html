@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+<title>СУС — Анализ ошибок</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Уровень Ω · пополняемый реестр</div>
+    <h1>Анализ ошибок</h1>
+    <div class="sub">3 в реестре · 4 эпизода ниже порога</div>
+  </div>
+  <button class="btn p">Записать эпизод</button>
+</div>
+
+<div class="card" style="border-color:var(--brass-dim);margin-bottom:20px">
+  <div class="card-h" style="border-color:var(--brass-dim)"><h3 style="color:var(--brass)">Порог: эпизод ≠ ошибка</h3></div>
+  <div class="note">Эпизод становится ошибкой, когда повторился <strong>дважды в разных контекстах</strong> или <strong>трижды в одном</strong>. До этого он живёт в журнале цели или в истории контакта и в реестр не попадает.</div>
+</div>
+
+<div class="tabs" data-tabs="e">
+  <button data-pane="reg" aria-selected="true">Реестр · 3</button>
+  <button data-pane="epi" aria-selected="false">Эпизоды ниже порога · 4</button>
+</div>
+
+<div class="pane" data-group="e" data-pane="reg">
+<div class="stack">
+
+  <div class="card">
+    <div class="card-h"><h3>1 · Эмоциональное реагирование</h3><span class="chip warn">в работе</span></div>
+    <div class="note" style="margin-bottom:14px">Крайне эмоциональное реагирование в отношениях с руководителем и сотрудниками — несмотря на собственную правоту в некоторых случаях.</div>
+    <div class="grid g2" style="gap:16px">
+      <div>
+        <div class="f-l">Где проявляется · уровень β</div>
+        <div class="row" style="padding:5px 0">Операции вида<span class="r-end"><span class="chip">контакт</span></span></div>
+        <div class="row" style="padding:5px 0">Категории<span class="r-end"><span class="cat c-yellow">жёлтая</span><span class="cat c-orange">оранжевая</span></span></div>
+        <div class="row" style="padding:5px 0">Условие<span class="r-end">нагрузка выше порога</span></div>
+      </div>
+      <div>
+        <div class="f-l">Куда бьёт · уровень α и Ω</div>
+        <div class="row" style="padding:5px 0">Соц. статус<span class="r-end"><span class="chip bad">репутация</span></span></div>
+        <div class="row" style="padding:5px 0">Финансы<span class="r-end"><span class="chip warn">косвенно</span></span></div>
+        <div class="row" style="padding:5px 0">Параметр<span class="r-end">социальный капитал ↘</span></div>
+      </div>
+    </div>
+    <div class="divider" style="margin:16px 0"></div>
+    <div class="f-l">Контрмеры</div>
+    <div class="row"><span class="mono" style="font-size:11px;color:var(--brass)">если</span> раздражение в разговоре <span class="mono" style="font-size:11px;color:var(--brass)">то</span> пауза, «дай подумаю»<span class="r-end"><span class="chip ok">сработала ×2</span></span></div>
+    <div class="row"><span class="mono" style="font-size:11px;color:var(--brass)">если</span> нагрузка выше порога <span class="mono" style="font-size:11px;color:var(--brass)">то</span> не планировать сложные контакты<span class="r-end"><span class="chip">не проверялась</span></span></div>
+    <div class="row">Супермодель поведения, п. 3 — исключение негативных эмоций<span class="r-end">постоянно</span></div>
+    <div class="fuel" style="margin-top:14px"><span class="f"></span><span class="f"></span><span></span><span></span><span></span></div>
+    <div class="bar-t"><span>срабатываний подряд: 2 из 5</span><span>до статуса «решена»</span></div>
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h3>2 · Излишняя доверчивость</h3><span class="chip ok">решена</span></div>
+    <div class="note" style="margin-bottom:14px">Излишняя доверчивость, внушаемость и уступчивость, серьёзно повлиявшие на принятые решения.</div>
+    <div class="grid g2" style="gap:16px">
+      <div>
+        <div class="f-l">Где проявляется</div>
+        <div class="row" style="padding:5px 0">Входящие обращения<span class="r-end"><span class="chip">контакт</span></span></div>
+        <div class="row" style="padding:5px 0">Категории<span class="r-end"><span class="cat c-green">зелёная</span><span class="cat c-yellow">жёлтая</span></span></div>
+      </div>
+      <div>
+        <div class="f-l">Куда бьёт</div>
+        <div class="row" style="padding:5px 0">Финансы<span class="r-end"><span class="chip bad">прямо</span></span></div>
+        <div class="row" style="padding:5px 0">Безопасность<span class="r-end"><span class="chip warn">косвенно</span></span></div>
+      </div>
+    </div>
+    <div class="divider" style="margin:16px 0"></div>
+    <div class="f-l">Контрмеры</div>
+    <div class="row">Правило проверки входящих по категориям<span class="r-end"><span class="chip ok">сработала ×5</span></span></div>
+    <div class="row"><span class="mono" style="font-size:11px;color:var(--brass)">если</span> давят решить сейчас <span class="mono" style="font-size:11px;color:var(--brass)">то</span> «подумаю до завтра»<span class="r-end"><span class="chip ok">сработала ×3</span></span></div>
+    <div class="fuel" style="margin-top:14px"><span class="f"></span><span class="f"></span><span class="f"></span><span class="f"></span><span class="f"></span></div>
+    <div class="bar-t"><span>срабатываний подряд: 5 из 5</span><span>срыв обнулит счётчик</span></div>
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h3>3 · Решения в автономном режиме</h3><span class="chip warn">в работе</span></div>
+    <div class="note" style="margin-bottom:14px">В условиях автономной работы — ступор, подверженность сомнениям из-за отсутствия чёткой программы действий.</div>
+    <div class="grid g2" style="gap:16px">
+      <div>
+        <div class="f-l">Где проявляется</div>
+        <div class="row" style="padding:5px 0">Операции вида<span class="r-end"><span class="chip">работа</span></span></div>
+        <div class="row" style="padding:5px 0">Условие<span class="r-end">задача без алгоритма</span></div>
+      </div>
+      <div>
+        <div class="f-l">Куда бьёт</div>
+        <div class="row" style="padding:5px 0">Раскрытие потенциала<span class="r-end"><span class="chip bad">прямо</span></span></div>
+        <div class="row" style="padding:5px 0">Параметр<span class="r-end">дисциплина ↘</span></div>
+      </div>
+    </div>
+    <div class="divider" style="margin:16px 0"></div>
+    <div class="f-l">Контрмеры</div>
+    <div class="row">Альфа-планирование → чек-поинты<span class="r-end"><span class="chip">постоянно</span></span></div>
+    <div class="row"><span class="mono" style="font-size:11px;color:var(--brass)">если</span> ступор дольше 15 мин <span class="mono" style="font-size:11px;color:var(--brass)">то</span> глубина 2 и журнал<span class="r-end"><span class="chip ok">сработала ×1</span></span></div>
+    <div class="fuel" style="margin-top:14px"><span class="f"></span><span></span><span></span><span></span><span></span></div>
+    <div class="bar-t"><span>срабатываний подряд: 1 из 5</span><span></span></div>
+  </div>
+
+</div>
+</div>
+
+<div class="pane" data-group="e" data-pane="epi" hidden>
+  <div class="card">
+    <div class="card-h"><h3>Эпизоды</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">не ошибки — пока</span></div>
+    <table>
+      <tr><th>Эпизод</th><th style="width:200px">Откуда</th><th style="width:80px">Повторов</th><th style="width:110px">Порог</th></tr>
+      <tr><td>Взялся за цель без проверки ресурсов</td><td class="r-sub">завершение цели</td><td class="mono">1</td><td><span class="chip">не пройден</span></td></tr>
+      <tr><td>Согласился на срок, не посчитав энергию</td><td class="r-sub">β-сигнал</td><td class="mono">1</td><td><span class="chip">не пройден</span></td></tr>
+      <tr><td>Откладывал звонок, пока вопрос не стал срочным</td><td class="r-sub">история контакта</td><td class="mono">2</td><td><span class="chip warn">один контекст</span></td></tr>
+      <tr><td>Начал новую цель, не закрыв предыдущую</td><td class="r-sub">еженедельный обзор</td><td class="mono">2</td><td><span class="chip bad">пройден → в реестр</span></td></tr>
+    </table>
+    <div class="hint">Порог проверяется в еженедельном обзоре, шаг 2. Эпизод, дошедший до порога, переносится в реестр вместе со всей историей.</div>
+  </div>
+</div>
+
+</main>
+</body>
+</html>

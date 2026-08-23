@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+
+<title>СУС — Цели</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Уровень α</div>
+    <h1>Цели</h1>
+    <div class="sub">Активные, спящие и закрытые</div>
+  </div>
+  <button class="btn p">Новая цель</button>
+</div>
+
+<div class="tabs" data-tabs="g">
+  <button data-pane="act" aria-selected="true">Активные · 4</button>
+  <button data-pane="sleep" aria-selected="false">Спящие · 2</button>
+  <button data-pane="closed" aria-selected="false">Закрытые · 3</button>
+</div>
+
+<div class="pane" data-group="g" data-pane="act">
+  <div class="card">
+    <table>
+      <tr><th style="width:26px"></th><th>Цель</th><th style="width:170px">Директива</th><th style="width:64px">Глуб.</th><th style="width:132px">Важность</th><th style="width:60px">Энерг.</th></tr>
+      <tr><td><span class="cells-mini" data-cp="4" data-done="2"></span></td>
+          <td><a href="goal.html" style="border-bottom:1px solid var(--line)">Английский до B1</a></td>
+          <td class="r-sub">Раскрытие потенциала</td><td class="mono">1</td><td><span class="chip on">важно-несрочно</span></td><td class="mono">2</td></tr>
+      <tr><td><span class="cells-mini" data-cp="3" data-done="2"></span></td>
+          <td>HTML-вёрстка проекта</td><td class="r-sub">Раскрытие потенциала</td><td class="mono">1</td><td><span class="chip on">важно-несрочно</span></td><td class="mono">2</td></tr>
+      <tr><td><span class="cells-mini" data-cp="3" data-done="1"></span></td>
+          <td>Выход на профильное сообщество</td><td class="r-sub">Социальный статус</td><td class="mono">1</td><td><span class="chip">важно-срочно</span></td><td class="mono">3</td></tr>
+      <tr><td><span class="cells-mini" data-cp="5" data-done="1"></span></td>
+          <td>Резервный фонд на 6 месяцев</td><td class="r-sub">Улучшение финансов</td><td class="mono">1</td><td><span class="chip on">важно-несрочно</span></td><td class="mono">1</td></tr>
+    </table>
+    <div class="hint">Свободен один слот из пяти. На глубине 2 сейчас нет ни одной — лимит соблюдён.</div>
+  </div>
+</div>
+
+<div class="pane" data-group="g" data-pane="sleep" hidden>
+  <div class="card">
+    <table>
+      <tr><th style="width:26px"></th><th>Цель</th><th style="width:170px">Директива</th><th style="width:180px">Усыплена</th></tr>
+      <tr><td><span class="cells-mini" data-cp="3" data-done="1"></span></td><td>Обучение игре на пианино</td><td class="r-sub">Раскрытие потенциала</td><td class="r-sub mono">03.2026 · нет инструмента</td></tr>
+      <tr><td><span class="cells-mini" data-cp="4" data-done="0"></span></td><td>Инвестиционный портфель</td><td class="r-sub">Улучшение финансов</td><td class="r-sub mono">05.2026 · ждёт резерв</td></tr>
+    </table>
+    <div class="hint">Спящие не считаются в лимите и не требуют внимания. Это способ не бросать цель, но и не тащить её.</div>
+  </div>
+</div>
+
+<div class="pane" data-group="g" data-pane="closed" hidden>
+  <div class="card">
+    <table>
+      <tr><th>Цель</th><th style="width:190px">Исход</th><th style="width:110px">Дата</th><th style="width:100px">Инструкций</th></tr>
+      <tr><td>Оформление документов</td><td><span class="chip ok">завершена</span></td><td class="r-sub mono">14.06.2026</td><td class="mono">6</td></tr>
+      <tr><td>Курс по блокчейну</td><td><span class="chip">закрыта без достижения</span></td><td class="r-sub mono">02.05.2026</td><td class="mono">—</td></tr>
+      <tr><td>Смена тарифа связи</td><td><span class="chip ok">завершена</span></td><td class="r-sub mono">21.04.2026</td><td class="mono">3</td></tr>
+    </table>
+    <div class="hint">Закрытие без достижения — легальный исход, а не провал. Начисляет баллы при заполненном ритуале закрытия.</div>
+  </div>
+</div>
+
+</main>
+</body>
+</html>

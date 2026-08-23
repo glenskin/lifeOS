@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+<title>СУС — Финансовый прогноз</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Ресурсы · модуль финансового прогноза</div>
+    <h1>Прогноз на август</h1>
+    <div class="sub">Горизонт — месяц · точка отсчёта 01.08 · пересчёт по событию</div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="btn">Внеочередной пересчёт</button>
+    <button class="btn p">Добавить дату</button>
+  </div>
+</div>
+
+<div class="card" style="border-color:var(--brass-dim);margin-bottom:20px">
+  <div class="card-h" style="border-color:var(--brass-dim)"><h3 style="color:var(--brass)">Событие требует пересчёта</h3><span class="chip warn">не выполнен</span></div>
+  <div class="note">Ω-событие «изменились условия по договору» затрагивает доход 13.08. Полный прогноз до 1-го числа не ждём.</div>
+</div>
+
+<div class="metrics" style="margin-bottom:20px">
+  <div class="metric"><div class="k">Баланс на 01.08</div><div class="v">148<small> тыс</small></div><div class="t">стартовая дата</div></div>
+  <div class="metric"><div class="k">Доходы</div><div class="v" style="color:var(--ok)">70<small> тыс</small></div><div class="t">1 поступление</div></div>
+  <div class="metric"><div class="k">β-пассивы</div><div class="v" style="color:var(--bad)">54<small> тыс</small></div><div class="t">5 позиций</div></div>
+  <div class="metric"><div class="k">Прибыль</div><div class="v" style="color:var(--ok)">16<small> тыс</small></div><div class="t">расчётная</div></div>
+  <div class="metric"><div class="k">Итоговый баланс</div><div class="v">164<small> тыс</small></div><div class="t">на 31.08</div></div>
+</div>
+
+<div class="card" style="margin-bottom:20px">
+  <div class="card-h"><h3>Обеспеченность целей</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">тактический фонд · свободно 38 000</span></div>
+  <table>
+    <tr><th style="width:26px"></th><th>Цель</th><th style="width:96px">Смета</th><th style="width:96px">К дате</th><th style="width:200px">Обеспеченность</th><th style="width:170px">Что мешает</th></tr>
+    <tr><td><span class="cells-mini" data-cp="4" data-done="2"></span></td><td>Английский до B1</td><td class="num">4 000</td><td class="mono r-sub">01.09</td><td><span class="chip ok">обеспечена</span></td><td class="r-sub">—</td></tr>
+    <tr><td><span class="cells-mini" data-cp="3" data-done="2"></span></td><td>HTML-вёрстка проекта</td><td class="num">120 000</td><td class="mono r-sub">15.09</td><td><span class="chip bad">не обеспечена</span></td><td class="r-sub">ноутбук · не хватает 82 000</td></tr>
+    <tr><td><span class="cells-mini" data-cp="3" data-done="1"></span></td><td>Выход на сообщество</td><td class="num">12 000</td><td class="mono r-sub">10.10</td><td><span class="chip warn">частично</span></td><td class="r-sub">костюм в химчистку</td></tr>
+    <tr><td><span class="cells-mini" data-cp="5" data-done="1"></span></td><td>Резервный фонд</td><td class="num">—</td><td class="mono r-sub">—</td><td><span class="chip ok">обеспечена</span></td><td class="r-sub">—</td></tr>
+  </table>
+  <div class="hint">HTML-вёрстка помещается с ноября при текущем темпе накопления. Варианты: сдвинуть старт, урезать вариант или пересмотреть распределение по фондам.</div>
+</div>
+
+<div class="grid g-side">
+  <div class="stack">
+
+    <div class="card">
+      <div class="card-h"><h3>Контрольные даты</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">Е — единовременный · П — продолжительный</span></div>
+      <table>
+        <tr><th style="width:118px">Дата / период</th><th>Назначение</th><th style="width:104px">Тип</th><th style="width:44px">Е/П</th><th style="width:86px">Сумма</th></tr>
+        <tr><td class="mono r-sub">01.08</td><td>Стартовый баланс</td><td class="r-sub">—</td><td class="mono">—</td><td class="num">148 000</td></tr>
+        <tr><td class="mono r-sub">08.08</td><td>Кредитная карта</td><td><span class="chip warn">β-пассив</span></td><td class="mono">Е</td><td class="num" style="color:var(--bad)">−5 000</td></tr>
+        <tr><td class="mono r-sub">08.08</td><td>Регулярный платёж</td><td><span class="chip warn">β-пассив</span></td><td class="mono">Е</td><td class="num" style="color:var(--bad)">−16 000</td></tr>
+        <tr><td class="mono r-sub">13.08</td><td>Поступление<span class="chip bad" style="margin-left:8px">под вопросом</span></td><td><span class="chip ok">доход</span></td><td class="mono">Е</td><td class="num" style="color:var(--ok)">+70 000</td></tr>
+        <tr><td class="mono r-sub">13.08 — 13.09</td><td>Питание и транспорт</td><td><span class="chip warn">β-пассив</span></td><td class="mono">П</td><td class="num" style="color:var(--bad)">−17 000</td></tr>
+        <tr><td class="mono r-sub">13.08 — 13.09</td><td>Проживание</td><td><span class="chip warn">β-пассив</span></td><td class="mono">Е</td><td class="num" style="color:var(--bad)">−16 000</td></tr>
+      </table>
+      <div class="divider"></div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:12px">
+        <div class="mono" style="font-size:12px;color:var(--dim)">70 000 − 16 000 − 5 000 − 17 000 − 16 000 = <span style="color:var(--ok)">16 000</span></div>
+        <div style="font-family:'Golos Text';font-size:17px;font-weight:600">Итог: 148 000 + 16 000 = 164 000</div>
+      </div>
+      <div class="hint">Распределённые затраты — питание, проезд — отражаются либо общей суммой в период, либо заранее на дату. Форма из прототипа от 03.02.2017, менять не нужно.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Распределение прибыли по фондам</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">16 000 к распределению</span></div>
+      <table>
+        <tr><th style="width:34px"></th><th>Фонд</th><th style="width:150px">Доля</th><th style="width:96px">Сумма</th><th style="width:104px">Накоплено</th></tr>
+        <tr><td class="mono" style="color:var(--brass)">С</td><td>Стратегический<div class="r-sub">создание α-активов</div></td>
+            <td><input type="range" min="0" max="100" value="45" class="fd" data-i="0"/><span class="mono" style="font-size:11px" id="p0">45%</span></td>
+            <td class="num" id="s0">7 200</td><td class="num r-sub">212 000</td></tr>
+        <tr><td class="mono" style="color:var(--brass)">Т</td><td>Тактический<div class="r-sub">цели директив</div></td>
+            <td><input type="range" min="0" max="100" value="25" class="fd" data-i="1"/><span class="mono" style="font-size:11px" id="p1">25%</span></td>
+            <td class="num" id="s1">4 000</td><td class="num r-sub">38 000</td></tr>
+        <tr><td class="mono" style="color:var(--brass)">Р</td><td>Резервный<div class="r-sub">непредвиденное</div></td>
+            <td><input type="range" min="0" max="100" value="22" class="fd" data-i="2"/><span class="mono" style="font-size:11px" id="p2">22%</span></td>
+            <td class="num" id="s2">3 520</td><td class="num r-sub">96 000</td></tr>
+        <tr><td class="mono" style="color:var(--brass)">Б</td><td>Благотворительный<div class="r-sub">🩵 бирюзовая категория</div></td>
+            <td><input type="range" min="0" max="100" value="8" class="fd" data-i="3"/><span class="mono" style="font-size:11px" id="p3">8%</span></td>
+            <td class="num" id="s3">1 280</td><td class="num r-sub">14 000</td></tr>
+      </table>
+      <div class="fuel" id="fbar" style="margin-top:14px"></div>
+      <div class="bar-t"><span id="ftot">распределено 100%</span><span>отчисление при получении дохода, до расходов</span></div>
+      <div class="hint" id="fhint">Проценты из прототипа задавались в разное время под разные периоды, поэтому верхние границы в сумме превышали 100%. Здесь одна модель на весь месяц.</div>
+    </div>
+
+  </div>
+
+  <div class="stack">
+    <div class="card">
+      <div class="card-h"><h3>FIRE</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">1-е число</span></div>
+      <div class="row">Среднемесячные расходы<span class="r-end">54 000</span></div>
+      <div class="row">Годовые расходы<span class="r-end">648 000</span></div>
+      <div class="row">Целевой капитал<span class="r-end">16 200 000</span></div>
+      <div class="row">Текущий капитал<span class="r-end">2 268 000</span></div>
+      <div class="bar"><i style="width:14%"></i></div>
+      <div class="bar-t"><span>прогресс к FIRE</span><span>14%</span></div>
+      <div class="hint">Целевой = годовые × 25. В целевой капитал входит только стратегический фонд.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Лет до цели</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">расчёт по годам</span></div>
+      <table>
+        <tr><th>Год</th><th style="width:96px">Начало</th><th style="width:80px">Доход</th><th style="width:96px">Конец</th></tr>
+        <tr><td class="mono r-sub">1</td><td class="num">2 268</td><td class="num" style="color:var(--ok)">+136</td><td class="num">2 490</td></tr>
+        <tr><td class="mono r-sub">2</td><td class="num">2 490</td><td class="num" style="color:var(--ok)">+149</td><td class="num">2 725</td></tr>
+        <tr><td class="mono r-sub">3</td><td class="num">2 725</td><td class="num" style="color:var(--ok)">+164</td><td class="num">2 975</td></tr>
+        <tr><td class="mono r-sub">…</td><td class="num r-sub">—</td><td class="num r-sub">—</td><td class="num r-sub">—</td></tr>
+      </table>
+      <div class="hint">Тысячи. Доходность — реальная, после инфляции. Линейная формула без доходности систематически завышала срок.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Периодичность</h3></div>
+      <div class="row">1-е число<span class="r-end"><span class="chip on">полный прогноз</span></span></div>
+      <div class="row">Воскресенье<span class="r-end">факт баланса, одно число</span></div>
+      <div class="row">По событию<span class="r-end"><span class="chip warn">требуется</span></span></div>
+      <div class="hint">Ежедневный прогноз не ведётся: расход внимания не окупается точностью.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Оптимизация β-пассивов</h3></div>
+      <div class="note">Основной принцип — уменьшение стоимости одного дня.</div>
+      <div class="divider" style="margin:12px 0"></div>
+      <div class="row">Питание<span class="r-end">~570 / день</span></div>
+      <div class="row">Транспорт<span class="r-end">включён выше</span></div>
+      <div class="row">Связь<span class="r-end">не выделено</span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var sl=[].slice.call(document.querySelectorAll('.fd')), profit=16000, bar=document.getElementById('fbar');
+  function draw(){
+    var tot=sl.reduce(function(a,s){return a+ +s.value;},0);
+    sl.forEach(function(s,i){
+      document.getElementById('p'+i).textContent = s.value+'%';
+      document.getElementById('s'+i).textContent =
+        Math.round(profit*s.value/100).toLocaleString('ru-RU');
+    });
+    bar.innerHTML='';
+    for(var i=1;i<=20;i++){
+      var b=document.createElement('span');
+      if(i<=Math.round(tot/5)) b.className = tot>100 ? 'o' : 'f';
+      bar.appendChild(b);
+    }
+    document.getElementById('ftot').textContent='распределено '+tot+'%';
+    document.getElementById('ftot').style.color = tot===100?'var(--dim-2)':(tot>100?'var(--bad)':'var(--warn)');
+    var h=document.getElementById('fhint');
+    h.textContent = tot>100 ? 'Сумма долей превышает 100% — так было в прототипе, потому что доли задавались под разные периоды. Свести к одной модели.'
+      : (tot<100 ? 'Нераспределённый остаток: '+(100-tot)+'%. Он останется на текущем балансе.'
+      : 'Распределено полностью. Отчисление происходит при получении дохода, до расходов.');
+    h.style.borderLeftColor = tot===100?'var(--brass-dim)':(tot>100?'var(--bad)':'var(--warn)');
+  }
+  sl.forEach(function(s){s.addEventListener('input',draw);}); draw();
+})();
+</script>
+
+</main>
+</body>
+</html>

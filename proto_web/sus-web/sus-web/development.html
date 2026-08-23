@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+<title>СУС — Развитие</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Директива высшего ранга</div>
+    <h1>Развитие</h1>
+    <div class="sub">Пять зон · разные правила учёта в каждой</div>
+  </div>
+  <div style="text-align:right">
+    <div class="mono" style="font-size:10px;letter-spacing:.11em;color:var(--dim-2)">ПОВЕРКА</div>
+    <div style="font-family:'Golos Text';font-size:24px;font-weight:600;line-height:1.1">1 <span style="color:var(--dim-2);font-size:14px">просрочена</span></div>
+  </div>
+</div>
+
+<div class="tabs" data-tabs="dev">
+  <button data-pane="know" aria-selected="true">Знания</button>
+  <button data-pane="intel" aria-selected="false">Интеллект</button>
+  <button data-pane="craft" aria-selected="false">Творчество</button>
+  <button data-pane="skill" aria-selected="false">Навыки</button>
+  <button data-pane="rest" aria-selected="false">Отдых</button>
+  <button data-pane="check" aria-selected="false">Поверка</button>
+</div>
+
+<div class="pane" data-group="dev" data-pane="know">
+  <div class="card">
+    <div class="card-h"><h3>Зона 1 · Фундаментальные знания</h3><span class="chip">лог · глубина 0</span></div>
+    <div class="note" style="margin-bottom:12px">Цель — не «уметь», а <strong>понимать</strong>. Знание может никогда не примениться напрямую и всё равно быть ценным: оно даёт язык для описания новых ситуаций.</div>
+    <table>
+      <tr><th style="width:70px">Дата</th><th>Что узнал</th><th style="width:150px">Область</th></tr>
+      <tr><td class="mono r-sub">02.08</td><td>Первое начало термодинамики — почему вечный двигатель невозможен</td><td class="r-sub">физика</td></tr>
+      <tr><td class="mono r-sub">30.07</td><td>Ферментация: чем отличается от гниения</td><td class="r-sub">биохимия</td></tr>
+      <tr><td class="mono r-sub">27.07</td><td>Почему Венский конгресс определил границы на сто лет</td><td class="r-sub">история</td></tr>
+      <tr><td class="mono r-sub">22.07</td><td>Как работает двойная запись в бухгалтерии</td><td class="r-sub">экономика</td></tr>
+    </table>
+    <div class="divider"></div>
+    <div class="f-l">Области за квартал</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <span class="chip on">физика · 6</span><span class="chip on">биохимия · 4</span><span class="chip">история · 3</span><span class="chip">экономика · 2</span><span class="chip">лингвистика · 1</span>
+    </div>
+    <div class="divider"></div>
+    <label class="f-l" for="k">Записать</label>
+    <textarea id="k" placeholder="Одна строка. Область подставится сама."></textarea>
+    <button class="btn p" style="margin-top:10px">Добавить в лог</button>
+    <div class="hint">Знания <strong>не поверяются</strong>: здесь нет умения, которое можно потерять. Единственная уместная проверка — объяснить своими словами. Не получается — значит и не понял, а не забыл.</div>
+  </div>
+</div>
+
+<div class="pane" data-group="dev" data-pane="intel" hidden>
+  <div class="card">
+    <div class="card-h"><h3>Зона 2 · Интеллектуальное развитие</h3><span class="chip on">цели · глубина 1</span></div>
+    <table>
+      <tr><th style="width:26px"></th><th>Направление</th><th style="width:120px">Статус</th><th style="width:150px">Программа</th><th style="width:96px">Сложность</th><th style="width:110px">Поверка</th></tr>
+      <tr><td><span class="cells-mini" data-cp="4" data-done="2"></span></td><td>Английский язык</td><td><span class="chip on">активна</span></td><td class="r-sub">упор на чтение</td><td><span class="chip on">6 / 10</span></td><td class="mono r-sub">01.09</td></tr>
+      <tr><td><span class="cells-mini" data-cp="3" data-done="2"></span></td><td>HTML-вёрстка</td><td><span class="chip on">активна</span></td><td class="r-sub">своя программа</td><td><span class="chip on">7 / 10</span></td><td class="mono r-sub">15.09</td></tr>
+      <tr><td><span class="cells-mini" data-cp="4" data-done="0"></span></td><td>Блокчейн</td><td><span class="chip">в плане</span></td><td class="r-sub">не выбрана</td><td class="r-sub">—</td><td class="r-sub">—</td></tr>
+    </table>
+    <div class="hint">Поиск методики — отдельный чек-поинт, а не подготовка к работе. Программа меняется независимо от цели.</div>
+  </div>
+</div>
+
+<div class="pane" data-group="dev" data-pane="craft" hidden>
+  <div class="card">
+    <div class="card-h"><h3>Зона 3 · Творческое развитие</h3><span class="chip">одно направление за раз</span></div>
+    <div class="note" style="margin-bottom:12px">Овладение навыками, требующими специальной и длительной подготовки. По одному направлению за раз — это ограничение из прототипа, и оно разумное.</div>
+    <table>
+      <tr><th style="width:26px"></th><th>Направление</th><th style="width:130px">Статус</th><th style="width:190px">Что мешает</th><th style="width:110px">Поверка</th></tr>
+      <tr><td><span class="cells-mini" data-cp="3" data-done="1"></span></td><td>Игра на пианино</td><td><span class="chip">спящая</span></td><td class="r-sub">нет инструмента · в желаемом</td><td class="r-sub">—</td></tr>
+    </table>
+    <div class="divider"></div>
+    <div class="empty">Активных направлений нет. Слот свободен.</div>
+    <div class="hint">Цель усыплена, а не брошена: инструмент стоит в списке желаемого со статусом «когда-нибудь». Спящая цель не считается в лимите и не требует внимания.</div>
+  </div>
+</div>
+
+<div class="pane" data-group="dev" data-pane="skill" hidden>
+  <div class="card">
+    <div class="card-h"><h3>Зона 4 · Навыки и умения</h3><span class="chip on">поверяются</span></div>
+    <table>
+      <tr><th>Навык</th><th style="width:130px">Статус</th><th style="width:130px">Последняя поверка</th><th style="width:120px">Результат</th><th style="width:110px">Следующая</th></tr>
+      <tr><td>Вождение автомобиля</td><td><span class="chip ok">освоено</span></td><td class="mono r-sub">12.05.2026</td><td><span class="chip ok">сохранился</span></td><td class="mono r-sub">12.08</td></tr>
+      <tr><td>Excel</td><td><span class="chip on">в работе</span></td><td class="mono r-sub">03.2026</td><td><span class="chip warn">просел</span></td><td><span class="chip bad">просрочена</span></td></tr>
+      <tr><td>Использование инвентаря — кухня</td><td><span class="chip ok">освоено</span></td><td class="mono r-sub">—</td><td class="r-sub">—</td><td class="r-sub">не заведена</td></tr>
+    </table>
+    <div class="hint">Навык не сохраняется сам. Excel просел на весенней поверке и с тех пор не проверялся — это не про «плохо учился», а про то, что перерыв был слишком длинным.</div>
+  </div>
+</div>
+
+<div class="pane" data-group="dev" data-pane="rest" hidden>
+  <div class="card">
+    <div class="card-h"><h3>Зона 5 · Активный отдых</h3><span class="chip">глубина 0 · не учитывается</span></div>
+    <div class="note">Деятельность, смысл которой <strong>не в извлечении пользы</strong>, а в приятном времяпровождении. Важен не результат, а процесс.</div>
+    <div class="divider" style="margin:12px 0"></div>
+    <div class="row">Учёт<span class="r-end"><span class="chip">не ведётся</span></span></div>
+    <div class="row">Цели<span class="r-end"><span class="chip">не ставятся</span></span></div>
+    <div class="row">Списание баллов<span class="r-end">учёт, а не разрешение</span></div>
+    <div class="hint">Зона имеет право на существование сама по себе, а не только как награда за выполненное. Отдых не требует одобрения системы.</div>
+  </div>
+</div>
+
+<div class="pane" data-group="dev" data-pane="check" hidden>
+  <div class="card">
+    <div class="card-h"><h3>Поверка навыков</h3><span class="chip warn">1 просрочена</span></div>
+    <div class="note" style="margin-bottom:14px">Прямая симметрия с регламентом обслуживания инвентаря: оборудование требует обслуживания, навык требует поверки. Без неё «освоено» через год означает «когда-то умел».</div>
+    <table>
+      <tr><th style="width:190px">Что</th><th style="width:130px">Как часто</th><th>Как проверяется</th></tr>
+      <tr><td>Навык, зона 4</td><td class="r-sub">раз в квартал</td><td class="r-sub">Сделать то, что раньше получалось. Получилось с первого раза — сохранился</td></tr>
+      <tr><td>Язык, зона 2</td><td class="r-sub">раз в месяц</td><td class="r-sub">Прочитать текущий уровень сложности без словаря</td></tr>
+      <tr><td>Творческий навык, зона 3</td><td class="r-sub">раз в квартал</td><td class="r-sub">Исполнить то, что было освоено</td></tr>
+      <tr><td>Знание, зона 1</td><td class="r-sub">не поверяется</td><td class="r-sub">Нет умения, которое можно потерять</td></tr>
+    </table>
+    <div class="divider"></div>
+    <div class="f-l">Результат — три значения, без шкал</div>
+    <div class="row"><span class="chip ok">сохранился</span> Ничего. Следующая по расписанию</div>
+    <div class="row"><span class="chip warn">просел</span> Вернуть в цикл на несколько повторов</div>
+    <div class="row"><span class="chip on">вырос</span> Поднять сложность — следующая ступень программы</div>
+    <div class="hint"><strong>Это не экзамен и не оценка.</strong> Три значения вместо баллов выбраны намеренно: оценка навыка в цифрах превращает поверку в испытание, которое начинаешь избегать. Просевший навык — данные о длине перерыва, а не о тебе.</div>
+  </div>
+</div>
+
+<details class="card" style="margin-top:20px">
+  <summary class="card-h" style="cursor:pointer;list-style:none;margin-bottom:0"><h3>Знания против навыков · положения директивы</h3><span class="chip">справка</span></summary>
+  <div style="margin-top:14px">
+    <div class="grid g2" style="gap:20px">
+      <div>
+        <table>
+          <tr><th></th><th style="width:88px">Знания</th><th style="width:88px">Навыки</th></tr>
+          <tr><td>Цель</td><td class="r-sub">понимать</td><td class="r-sub">уметь</td></tr>
+          <tr><td>Учёт</td><td class="r-sub">лог</td><td class="r-sub">чек-поинты</td></tr>
+          <tr><td>Применимость</td><td class="r-sub">не требуется</td><td class="r-sub">обязательна</td></tr>
+          <tr><td>Поверка</td><td class="r-sub">нет</td><td class="r-sub">да</td></tr>
+          <tr><td>Баллы</td><td class="r-sub">нет</td><td class="r-sub">за чек-поинт</td></tr>
+        </table>
+      </div>
+      <div>
+        <div class="f-l">Положения директивы</div>
+        <div class="row">Эффективность<span class="r-end">простые программы, реальный эффект</span></div>
+        <div class="row">Регулярность<span class="r-end">избегать перерывов</span></div>
+        <div class="row">Последовательность<span class="r-end">от простого к сложному</span></div>
+        <div class="row">Применимость<span class="r-end">только для зон 2–4</span></div>
+      </div>
+    </div>
+    <div class="hint">Принцип «применимость» относится к навыкам. Для фундаментальных знаний он не работает и мешал бы: там польза не отложена в будущее, она в самом понимании.</div>
+  </div>
+</details>
+
+</main>
+</body>
+</html>

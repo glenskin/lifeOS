@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+
+<title>СУС — Карточка цели</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Уровень α · цель</div>
+    <h1>Английский до B1</h1>
+    <div class="sub">Раскрытие потенциала · зона 2 · роль: Автоматизатор</div>
+    <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><span class="chip">разведка</span><span class="chip">проектирование</span><span class="chip on">исполнение</span></div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="btn">Усыпить</button>
+    <button class="btn">Закрыть без достижения</button>
+    <button class="btn p">Отметить прогресс</button>
+  </div>
+</div>
+
+<div class="grid g-side">
+  <div class="stack">
+
+    <div class="card">
+      <div class="card-h"><h3>Состояние</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">вычисляется</span></div>
+      <div class="row"><span class="chip on">следующий шаг</span> Выбрать преподавателя<span class="r-end">TC · 3</span></div>
+      <div class="row"><span class="chip warn">в ожидании</span> Ответ языкового центра<span class="r-end">4 дн.</span></div>
+      <div class="row"><span class="chip">заблокировано</span> Разговорная практика<span class="r-end">ждёт TC</span></div>
+      <div class="divider" style="margin:14px 0"></div>
+      <div class="f-l">Обеспеченность</div>
+      <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:8px">
+        <div style="text-align:center"><div class="mono" style="font-size:10px;color:var(--dim-2)">ДЕНЬГИ</div><div style="color:var(--ok);font-size:15px">✓</div></div>
+        <div style="text-align:center"><div class="mono" style="font-size:10px;color:var(--dim-2)">ИНВЕНТАРЬ</div><div style="color:var(--ok);font-size:15px">✓</div></div>
+        <div style="text-align:center"><div class="mono" style="font-size:10px;color:var(--dim-2)">НАВЫК</div><div style="color:var(--ok);font-size:15px">✓</div></div>
+        <div style="text-align:center"><div class="mono" style="font-size:10px;color:var(--dim-2)">ЛЮДИ</div><div style="color:var(--warn);font-size:15px">?</div></div>
+        <div style="text-align:center"><div class="mono" style="font-size:10px;color:var(--dim-2)">ВРЕМЯ</div><div style="color:var(--ok);font-size:15px">✓</div></div>
+      </div>
+      <div class="bar-t" style="margin-top:8px"><span>смета 4 000 к 01.09</span><span style="color:var(--warn)">частично — нет преподавателя</span></div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Здоровье цели</h3><span class="chip warn">2 признака</span></div>
+      <div class="row"><span class="chip warn">·</span> Есть неразобранный β-сигнал<span class="r-end">4 дн.</span></div>
+      <div class="row"><span class="chip warn">·</span> Конкурирует за интеллектуальный блок<span class="r-end">HTML-вёрстка</span></div>
+      <div class="row"><span class="chip ok">·</span> Следующий шаг определён<span class="r-end">норма</span></div>
+      <div class="row"><span class="chip ok">·</span> Стоимость в пределах плановой<span class="r-end">2 / 2</span></div>
+      <div class="divider" style="margin:14px 0"></div>
+      <div class="f-l">Kill criteria</div>
+      <div class="row">Если к 01.09 нет ответа центра<span class="r-end">пересмотреть методику</span></div>
+      <div class="row">Если чек-поинт не двигается 3 недели<span class="r-end">проверить смысл</span></div>
+      <div class="hint">Срабатывание — не провал, а данные, которые ты сам заказал заранее.</div>
+    </div>
+
+    <div class="card">
+      <div class="tabs" data-tabs="lvl" style="margin-bottom:16px">
+        <button data-pane="hi" aria-selected="true">Стратегия</button>
+        <button data-pane="mid" aria-selected="false">Ресурсы</button>
+        <button data-pane="low" aria-selected="false">Выполнение</button>
+      </div>
+
+      <div class="pane" data-group="lvl" data-pane="hi">
+        <div class="pyramid-lvl hi">
+          <h3 style="margin-bottom:6px">Суть цели</h3>
+          <div class="note">Читать техническую документацию без словаря и вести переписку с зарубежными коллегами. Проверка: прочитать спецификацию и пересказать своими словами.</div>
+        </div>
+        <div class="pyramid-lvl hi">
+          <h3 style="margin-bottom:6px">Необходимые данные</h3>
+          <div class="row" style="border:none;padding:4px 0">Методика с упором на чтение<span class="r-end"><span class="chip ok">получено</span></span></div>
+          <div class="row" style="border:none;padding:4px 0">Уровень на входе<span class="r-end"><span class="chip ok">A2+</span></span></div>
+          <div class="row" style="border:none;padding:4px 0">Преподаватель или самостоятельно<span class="r-end"><span class="chip warn">не решено</span></span></div>
+        </div>
+        <div class="pyramid-lvl hi">
+          <h3 style="margin-bottom:6px">Риски и инверсия</h3>
+          <table>
+            <tr><th>Что гарантированно провалит цель</th><th style="width:150px">Запрет</th></tr>
+            <tr><td>Заниматься нерегулярно, наверстывая рывками</td><td class="r-sub">не пропускать k2 два дня подряд</td></tr>
+            <tr><td>Менять методику на середине</td><td class="r-sub">не менять до чек-поинта 3</td></tr>
+          </table>
+        </div>
+        <div class="pyramid-lvl hi">
+          <h3 style="margin-bottom:6px">Последствия второго порядка</h3>
+          <div class="note">Через год — доступ к первоисточникам по специальности. Через три — возможность работы вне локального рынка, что напрямую двигает финансовую директиву.</div>
+        </div>
+      </div>
+
+      <div class="pane" data-group="lvl" data-pane="mid" hidden>
+        <div class="pyramid-lvl mid">
+          <h3 style="margin-bottom:6px">Обоснованность</h3>
+          <div class="note">Цель проходит: результат применим сейчас, а не только в перспективе.</div>
+        </div>
+        <div class="pyramid-lvl mid">
+          <h3 style="margin-bottom:6px">Наслоение целей</h3>
+          <div class="row" style="border:none;padding:4px 0">Влияет на<span class="r-end">Улучшение финансов</span></div>
+          <div class="row" style="border:none;padding:4px 0">Конкурирует за k2 с<span class="r-end">HTML-вёрстка проекта</span></div>
+          <div class="hint">Обе цели занимают интеллектуальный блок. Приоритет отдан английскому до чек-поинта 3.</div>
+        </div>
+        <div class="pyramid-lvl mid">
+          <h3 style="margin-bottom:6px">Ресурсы и инвентарь</h3>
+          <div class="row" style="border:none;padding:4px 0">Тактический фонд<span class="r-end">подписка на материалы</span></div>
+          <div class="row" style="border:none;padding:4px 0">Инвентарь<span class="r-end">не требуется</span></div>
+        </div>
+      </div>
+
+      <div class="pane" data-group="lvl" data-pane="low" hidden>
+        <div class="note" style="margin-bottom:12px">Глубина 1 — планируются операции. Инструкции не пишутся заранее: они записываются журналом при первом прохождении и становятся инструкцией для второго раза.</div>
+        <table>
+          <tr><th style="width:44px">ID</th><th>Операция</th><th style="width:84px">Вид</th><th style="width:110px">Статус</th><th style="width:56px">Энерг.</th></tr>
+          <tr><td class="mono" style="color:var(--dim-2)">TA</td><td>Разбор темы недели</td><td><span class="chip">работа</span></td><td><span class="chip on">сегодня</span></td><td class="mono">2</td></tr>
+          <tr><td class="mono" style="color:var(--dim-2)">TB</td><td>Практика чтения спецификации<div class="r-sub">микроверсия: один абзац</div></td><td><span class="chip">работа</span></td><td><span class="chip">не начата</span></td><td class="mono">2</td></tr>
+          <tr><td class="mono" style="color:var(--dim-2)">TC</td><td>Разговорная практика с преподавателем</td><td><span class="chip">контакт</span></td><td><span class="chip warn">ожидание</span></td><td class="mono">3</td></tr>
+        </table>
+        <div class="hint">TC плавающий: зависит от решения лица извне. Пока преподаватель не выбран, операция не планируется на конкретный день.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Журнал</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">станет инструкцией при закрытии</span></div>
+      <div class="row"><span class="mono" style="color:var(--dim-2);font-size:11px">28.07</span> Достигнут чек-поинт Second<span class="r-end"><span class="chip ok">прогресс</span></span></div>
+      <div class="row"><span class="mono" style="color:var(--dim-2);font-size:11px">21.07</span> Методика скорректирована: меньше грамматики, больше чтения<span class="r-end"><span class="chip warn">событие</span></span></div>
+      <div class="row"><span class="mono" style="color:var(--dim-2);font-size:11px">02.07</span> Достигнут чек-поинт First<span class="r-end"><span class="chip ok">прогресс</span></span></div>
+    </div>
+
+  </div>
+
+  <div class="stack">
+
+    <div class="card">
+      <div class="card-h"><h3>Поле цели</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">2 / 4 чек-поинта</span></div>
+      <div class="cells-big" data-groups="4:4:0:0,5:2:1:1,3:0:0:1,4:0:0:0"></div>
+      <div class="cells-legend">
+        <span style="color:#c9a227">⬢ выполнено</span>
+        <span>⬡ осталось</span>
+        <span style="color:#c9a227">⬡ ожидание</span>
+        <span>⬡· контакт</span>
+      </div>
+      <div class="note" style="margin-top:10px;font-size:12px">
+        Группа ячеек — чек-поинт, ячейка — операция. Порядок внутри группы не задан:
+        заполняются в любом.
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Чек-поинты</h3></div>
+      <div class="row"><span class="chip ok">First</span> Разобран базовый набор тем<span class="r-end">02.07</span></div>
+      <div class="row"><span class="chip ok">Second</span> Читаю простой текст без словаря<span class="r-end">28.07</span></div>
+      <div class="row"><span class="chip on">Third</span> Веду переписку без правок<span class="r-end">текущий</span></div>
+      <div class="row"><span class="chip">Last</span> Сдан внешний тест уровня<span class="r-end">—</span></div>
+      <div class="hint">Чек-поинт — неизменяемая величина. При изменении данных меняются операции, а не чек-поинты.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Стоимость</h3></div>
+      <div class="row">Энергия план / факт<span class="r-end">2 / 2</span></div>
+      <div class="row">Секторов выполнено<span class="r-end">14</span></div>
+      <div class="row">Глубина<span class="r-end"><span class="chip">1 · операции</span></span></div>
+      <div class="row">Следующая глубина<span class="r-end"><span class="chip ok">0 после закрытия</span></span></div>
+    </div>
+
+  </div>
+</div>
+
+</main>
+</body>
+</html>

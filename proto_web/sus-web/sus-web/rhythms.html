@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+<title>СУС — Режим и циклы</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Уровень β · расширения 1 и 3</div>
+    <h1>Режим и циклы</h1>
+    <div class="sub">Гибкий каркас, а не расписание</div>
+  </div>
+  <div style="text-align:right">
+    <div class="mono" style="font-size:10px;letter-spacing:.11em;color:var(--dim-2)">ЦИКЛОВ АКТИВНО</div>
+    <div style="font-family:'Golos Text';font-size:24px;font-weight:600;line-height:1.1">6</div>
+  </div>
+</div>
+
+<div class="tabs" data-tabs="r">
+  <button data-pane="day" aria-selected="true">Режим дня</button>
+  <button data-pane="cyc" aria-selected="false">Циклы</button>
+  <button data-pane="food" aria-selected="false">Питание</button>
+</div>
+
+<div class="pane" data-group="r" data-pane="day">
+  <div class="grid g-side">
+    <div class="card">
+      <div class="card-h"><h3>Будни · раскладка циклов</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">окна, а не расписание</span></div>
+      <div class="note" style="margin-bottom:12px">Режим дня — это <strong>раскладка циклов по окнам суток</strong>, а не отдельная сущность. Каждая строка ниже — цикл со своим ID и составом операций.</div>
+      <table>
+        <tr><th style="width:44px">ID</th><th style="width:120px">Окно</th><th>Цикл</th><th style="width:170px">Директива</th><th style="width:96px">Место</th></tr>
+        <tr><td class="mono r-sub">kM</td><td class="r-sub">подъём</td><td>Утренний блок<div class="r-sub">разминка · стретчинг · вода</div></td><td class="r-sub">Комфорт · Здоровье</td><td class="r-sub">дом</td></tr>
+        <tr><td class="mono r-sub">kR</td><td class="r-sub">рабочий день</td><td>Отдых от монитора<div class="r-sub">пальминг, 5 мин каждый час</div></td><td class="r-sub">Здоровье</td><td class="r-sub">офис</td></tr>
+        <tr><td class="mono r-sub">kT</td><td class="r-sub">после обеда</td><td>Режим тишины<div class="r-sub">15 минут без телефона</div></td><td class="r-sub">Психологическое</td><td class="r-sub">офис</td></tr>
+        <tr><td class="mono r-sub">kG</td><td class="r-sub">вечер</td><td>Готовка<div class="r-sub">ужин + обед на завтра</div></td><td class="r-sub">Здоровье · Комфорт</td><td class="r-sub">дом</td></tr>
+        <tr><td class="mono r-sub">kP</td><td class="r-sub">гибко</td><td>Разминка<div class="r-sub">ежедневно</div></td><td class="r-sub">Здоровье</td><td class="r-sub">дом</td></tr>
+        <tr><td class="mono r-sub">kZ</td><td class="r-sub">гибко</td><td>Силовая тренировка<div class="r-sub">2–3 раза в неделю</div></td><td class="r-sub">Здоровье</td><td><span class="chip warn">зал +2</span></td></tr>
+        <tr><td class="mono r-sub">kI</td><td class="r-sub">вечер</td><td>Интеллектуальное развитие<div class="r-sub">разбор темы · практика</div></td><td class="r-sub">Раскрытие потенциала</td><td class="r-sub">дом</td></tr>
+      </table>
+      <div class="hint">Разминка и зал — <strong>два разных цикла</strong>, а не один «физическая активность»: разная периодичность, разное место, разная стоимость. Зал добавляет +2 за профиль места — шум, люди, ожидание оборудования. Зал при этом <strong>не внешняя система</strong>: там ты выполняешь свой план, а не проходишь чужую процедуру. Внешняя система — оформление абонемента, разово.</div>
+    </div>
+
+    <div class="stack">
+      <div class="card">
+        <div class="card-h"><h3>Принципы</h3></div>
+        <div class="row">Гибкость<span class="r-end">элементы смещаются</span></div>
+        <div class="row">Режим не содержит α-решений<span class="r-end">меняется динамически</span></div>
+        <div class="row">Уникальный режим дня<span class="r-end">можно собрать под день</span></div>
+        <div class="hint">Раздела «Запрещено» нет. Запреты в режиме дня не выживают, а каждый нарушенный превращается в провал.</div>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><h3>Что из нейробиологии осталось</h3></div>
+        <div class="row">Утренний пик собранности<span class="r-end">сложное — раньше</span></div>
+        <div class="row">Спад после обеда<span class="r-end">режим тишины</span></div>
+        <div class="row">Спорт разгоняет обучение<span class="r-end">до, а не после</span></div>
+        <div class="row">Кофеин имеет длинный хвост<span class="r-end">не во второй половине</span></div>
+        <div class="hint">Ориентиры, а не расписание. Прежний протокол отводил рабочие часы под альфа-задачи и был невыполним по построению.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="pane" data-group="r" data-pane="cyc" hidden>
+  <div class="card">
+    <div class="card-h"><h3>Циклы</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">у цикла нет прогресса — только регулярность</span></div>
+    <table>
+      <tr><th style="width:44px">ID</th><th>Цикл</th><th style="width:190px">Директива</th><th style="width:120px">Зависимость</th><th style="width:130px">Отслеживание</th><th style="width:104px">За 14 дней</th></tr>
+      <tr><td class="mono r-sub">k1</td><td>Утренний</td><td class="r-sub">Комфорт · Здоровье</td><td class="r-sub">точка отсчёта</td><td><span class="chip on">да</span></td><td class="mono">12 / 14</td></tr>
+      <tr><td class="mono r-sub">k2</td><td>Интеллектуальный</td><td class="r-sub">Раскрытие потенциала</td><td class="r-sub">после k1</td><td><span class="chip on">да</span></td><td class="mono">9 / 14</td></tr>
+      <tr><td class="mono r-sub">k3</td><td>Физическая активность</td><td class="r-sub">Сохранение здоровья</td><td class="r-sub">независимый</td><td><span class="chip on">да</span></td><td class="mono">6 / 14</td></tr>
+      <tr><td class="mono r-sub">k4</td><td>Вечерний</td><td class="r-sub">смешанный</td><td class="r-sub">после k3</td><td><span class="chip on">да</span></td><td class="mono">10 / 14</td></tr>
+      <tr><td class="mono r-sub">k5</td><td>Бытовые</td><td class="r-sub">Обеспечение комфорта</td><td class="r-sub">независимый</td><td><span class="chip">нет</span></td><td class="r-sub">—</td></tr>
+      <tr><td class="mono r-sub">k6</td><td>Поддержание связей</td><td class="r-sub">Социальный статус</td><td class="r-sub">независимый</td><td><span class="chip on">да</span></td><td class="mono">3 / 4</td></tr>
+    </table>
+    <div class="hint">k5 без отслеживания — выполняется автономно, без СУС. Большинство бытового должно жить именно так: это основной способ разгрузить нижний уровень.</div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <div class="card-h"><h3>Конфигурация цикла · kM Утренний</h3><button class="btn" style="padding:3px 10px">Сохранить шаблон</button></div>
+    <div class="grid g2" style="gap:12px;margin-bottom:14px">
+      <div><label class="f-l">Периодичность</label><select><option>Ежедневно</option><option>N раз в неделю</option><option>По дням недели</option><option>Раз в период</option><option>По событию</option></select></div>
+      <div><label class="f-l">Окно</label><select><option>Подъём</option><option>Рабочий день</option><option>После обеда</option><option>Вечер</option><option>Гибко</option></select></div>
+      <div><label class="f-l">Зависимость</label><select><option>Точка отсчёта</option><option>После kP</option><option>Независимый</option></select></div>
+      <div><label class="f-l">Место</label><select><option>Дом</option><option>Офис</option><option>Зал · +2</option></select></div>
+    </div>
+    <div class="f-l">Состав операций — шаблон</div>
+    <table>
+      <tr><th style="width:56px">ID</th><th>Операция</th><th style="width:96px">Стоимость</th><th style="width:170px">Микроверсия</th><th style="width:110px"></th></tr>
+      <tr><td class="mono r-sub">kMA</td><td>Разминка</td><td class="mono">1</td><td class="r-sub">3 минуты</td><td><button class="btn" style="padding:2px 10px">Изменить</button></td></tr>
+      <tr><td class="mono r-sub">kMB</td><td>Стретчинг</td><td class="mono">1</td><td class="r-sub">—</td><td><button class="btn" style="padding:2px 10px">Изменить</button></td></tr>
+      <tr><td class="mono r-sub">kMC</td><td>Вода</td><td class="mono">1</td><td class="r-sub">—</td><td><button class="btn" style="padding:2px 10px">Изменить</button></td></tr>
+    </table>
+    <button class="btn" style="margin-top:10px;padding:3px 12px">+ Операция в шаблон</button>
+    <div class="hint">Это <strong>шаблон</strong>. Замена операции на конкретный день делается на экране «Сегодня» и шаблон не меняет. Если одна и та же замена повторилась трижды — это новая норма, разбирается в обзоре.</div>
+  </div>
+
+  <div class="card">
+    <div class="card-h"><h3>kZ Силовая · лента отметок</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">2–3 раза в неделю · 14 дней</span></div>
+    <div style="display:flex;gap:3px;margin-top:6px">
+      <span class="lg f"></span><span class="lg f"></span><span class="lg"></span><span class="lg f"></span><span class="lg"></span><span class="lg n"></span><span class="lg n"></span>
+      <span class="lg f"></span><span class="lg"></span><span class="lg f"></span><span class="lg f"></span><span class="lg"></span><span class="lg n"></span><span class="lg f"></span>
+    </div>
+    <style>.lg{flex:1;height:22px;border-radius:2px;background:var(--graphite);border:1px solid var(--line)}
+    .lg.f{background:var(--brass);border-color:var(--brass)}.lg.n{background:transparent;border-style:dashed}</style>
+    <div class="bar-t"><span>заполнено — сделано · пусто — пропущено · пунктир — не планировалось</span><span>6 / 11</span></div>
+    <div class="hint">Это лог, а не шкала прогресса. У повторяющейся деятельности нечему заполняться — есть только регулярность.</div>
+  </div>
+</div>
+
+<div class="pane" data-group="r" data-pane="food" hidden>
+  <div class="grid g-side">
+    <div class="card">
+      <div class="card-h"><h3>Менеджмент питания</h3><span class="chip">вне баллов</span></div>
+      <div class="note" style="margin-bottom:14px">Не ограничение, а управление. Система, построенная вокруг запретов, работает против себя: каждый срыв становится провалом, а не данными.</div>
+      <table>
+        <tr><th>Направление</th><th style="width:190px">Как отслеживается</th></tr>
+        <tr><td>Баланс белков, жиров и углеводов</td><td class="r-sub">качественно</td></tr>
+        <tr><td>Овощи и фрукты</td><td class="r-sub">регулярность</td></tr>
+        <tr><td>Витамины и микроэлементы</td><td class="r-sub">из рациона</td></tr>
+        <tr><td>Регулярность приёмов пищи</td><td class="r-sub">отметка в дне</td></tr>
+        <tr><td>Приготовление дома</td><td class="r-sub">отметка в дне</td></tr>
+      </table>
+      <div class="hint">Граммы и калории не считаются. Конкретные нормы и любые ограничения по здоровью — к врачу; система только помогает придерживаться назначенного.</div>
+    </div>
+
+    <div class="stack">
+      <div class="card">
+        <div class="card-h"><h3>Частотомер</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">за 7 дней</span></div>
+        <div class="row">Сладкое<span class="r-end"><span class="mono" style="letter-spacing:2px;color:var(--brass)">●●●○○○○</span>3</span></div>
+        <div class="row">Кофе после 16:00<span class="r-end"><span class="mono" style="letter-spacing:2px;color:var(--brass)">●●○○○○○</span>2</span></div>
+        <div class="row">Фастфуд<span class="r-end"><span class="mono" style="letter-spacing:2px;color:var(--brass)">●○○○○○○</span>1</span></div>
+        <div class="row">Жирное, острое, солёное<span class="r-end"><span class="mono" style="letter-spacing:2px;color:var(--brass)">●●○○○○○</span>2</span></div>
+        <div class="row">Лень в приготовлении<span class="r-end"><span class="chip on">решается логистикой</span></span></div>
+        <div class="hint"><strong>Не календарь разрешений, а частота.</strong> Система не говорит «сегодня нельзя» — она показывает, как есть. Календарь «можно / нельзя» работает плохо в обе стороны: в разрешённый день провоцирует взять больше, в запрещённый добавляет вину за срыв. Норму частоты система не задаёт: устраивает картина — ничего делать не надо.</div>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><h3>Отметка за сегодня</h3></div>
+        <div class="row"><input type="checkbox" class="chk" checked/> Овощи или фрукты</div>
+        <div class="row"><input type="checkbox" class="chk" checked/> Приготовлено дома</div>
+        <div class="row"><input type="checkbox" class="chk"/> Приготовлено на завтра</div>
+        <div class="hint">Штрафов за питание нет ни за что. Штраф за еду не улучшает питание — он добавляет тревоги к процессу, который должен быть спокойным.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@500;600;800&family=Onest:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+<script src="css/shell.js" defer></script>
+<title>СУС — Внешние системы</title>
+</head>
+<body>
+<main class="main">
+
+<div class="top">
+  <div>
+    <div class="eyebrow">Уровень α · Middle-level</div>
+    <h1>Внешние системы</h1>
+    <div class="sub">Звенья, чей алгоритм задан не тобой</div>
+  </div>
+  <button class="btn p">Новая система</button>
+</div>
+
+<div class="grid g-side">
+  <div class="stack">
+    <div class="card">
+      <div class="card-h"><h3>Реестр</h3><span class="mono" style="font-size:11px;color:var(--dim-2)">2 активных · 2 спящих · 3 в архиве</span></div>
+      <div class="tabs" data-tabs="sys" style="margin-bottom:14px">
+        <button data-pane="act" aria-selected="true">Активные · 2</button>
+        <button data-pane="slp" aria-selected="false">Спящие · 2</button>
+        <button data-pane="arc" aria-selected="false">Архив · 3</button>
+      </div>
+
+      <div class="pane" data-group="sys" data-pane="act">
+        <table>
+          <tr><th>Система</th><th style="width:170px">Что нужно</th><th style="width:96px">Каскад</th><th style="width:120px">Текущий шаг</th><th style="width:64px">Расход</th></tr>
+          <tr><td>Медучреждение</td><td class="r-sub">заключение</td><td><span class="chip warn">требует 2</span></td><td><span class="chip on">1 из 4</span></td><td class="mono">3</td></tr>
+          <tr><td>Банк</td><td class="r-sub">справка о доходах</td><td class="r-sub">—</td><td><span class="chip">ожидание</span></td><td class="mono">2</td></tr>
+        </table>
+      </div>
+
+      <div class="pane" data-group="sys" data-pane="slp" hidden>
+        <table>
+          <tr><th>Система</th><th style="width:170px">Что получено</th><th style="width:120px">Пройдена</th><th style="width:150px">Сохранено</th><th style="width:120px"></th></tr>
+          <tr><td>Работодатель</td><td class="r-sub">справка 2-НДФЛ</td><td class="mono r-sub">21.07.2026</td><td class="r-sub">процедура, 3 шага</td><td><button class="btn" style="padding:2px 10px">Реактивировать</button></td></tr>
+          <tr><td>Языковой центр</td><td class="r-sub">тест уровня</td><td class="mono r-sub">не начата</td><td class="r-sub">реквизиты</td><td><button class="btn" style="padding:2px 10px">Реактивировать</button></td></tr>
+        </table>
+        <div class="hint">Спящая система сохраняет всё: процедуру, каскад, точки отказа, буферы, представителей. Второй раз она проходится по журналу первого — самая ценная часть накопленного.</div>
+      </div>
+
+      <div class="pane" data-group="sys" data-pane="arc" hidden>
+        <table>
+          <tr><th>Система</th><th style="width:170px">Что было</th><th style="width:120px">Закрыта</th><th style="width:120px"></th></tr>
+          <tr><td>Страховая</td><td class="r-sub">полис</td><td class="mono r-sub">03.2026</td><td><button class="btn" style="padding:2px 10px">Вернуть</button></td></tr>
+          <tr><td>Автошкола</td><td class="r-sub">удостоверение</td><td class="mono r-sub">2019</td><td><button class="btn" style="padding:2px 10px">Вернуть</button></td></tr>
+          <tr><td>ВУЗ</td><td class="r-sub">диплом</td><td class="mono r-sub">2016</td><td><button class="btn" style="padding:2px 10px">Вернуть</button></td></tr>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Медучреждение · каскад</h3><span class="chip warn">3 звена</span></div>
+      <div style="font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:2;color:var(--dim)">
+        <div><span style="color:var(--chalk)">Медучреждение</span> — заключение</div>
+        <div style="padding-left:16px">└─ требует: <span style="color:var(--chalk)">результат анализа</span></div>
+        <div style="padding-left:32px">└─ требует: <span style="color:var(--chalk)">направление</span></div>
+        <div style="padding-left:48px">└─ требует: <span style="color:var(--brass)">запись на приём</span> ← здесь мы сейчас</div>
+      </div>
+      <div class="hint">Одна процедура развернулась в цепочку из трёх. Каскад определяется <strong>до</strong> формирования чек-поинтов — иначе сроки поедут.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-h"><h3>Процедура</h3></div>
+      <table>
+        <tr><th style="width:34px">#</th><th>Шаг</th><th style="width:150px">На входе</th><th style="width:74px">Срок</th><th style="width:56px">Буфер</th><th style="width:100px">Статус</th></tr>
+        <tr><td class="mono r-sub">1</td><td>Запись на приём</td><td class="r-sub">полис, паспорт</td><td class="r-sub">1 дн.</td><td class="mono">+1</td><td><span class="chip on">текущий</span></td></tr>
+        <tr><td class="mono r-sub">2</td><td>Приём, получение направления</td><td class="r-sub">запись</td><td class="r-sub">до 14 дн.</td><td class="mono">+3</td><td><span class="chip">не начато</span></td></tr>
+        <tr><td class="mono r-sub">3</td><td>Сдача анализа</td><td class="r-sub">направление</td><td class="r-sub">1 дн.</td><td class="mono">+2</td><td><span class="chip">не начато</span></td></tr>
+        <tr><td class="mono r-sub">4</td><td>Получение заключения</td><td class="r-sub">результат</td><td class="r-sub">до 7 дн.</td><td class="mono">+2</td><td><span class="chip">не начато</span></td></tr>
+      </table>
+      <div class="divider"></div>
+      <table>
+        <tr><th>Что может пойти не так</th><th style="width:160px">Признак</th><th style="width:180px">Запасное действие</th></tr>
+        <tr><td>Нет свободной записи в интервале</td><td class="r-sub">слотов нет на 3 недели</td><td class="r-sub">другое учреждение</td></tr>
+        <tr><td>Направление имеет срок годности</td><td class="r-sub">приём задержался больше 10 дней</td><td class="r-sub">запросить повторное</td></tr>
+        <tr><td>Анализ только в определённые часы</td><td class="r-sub">не попадаю в окно до работы</td><td class="r-sub">взять отгул заранее</td></tr>
+      </table>
+      <div class="divider"></div>
+      <div class="f-l">Буфер процедуры</div>
+      <div class="row">Минимум · вероятно · максимум<span class="r-end">17 · 24 · 38 дней</span></div>
+      <div class="row">Буфер · резервный день<span class="r-end">+8 дней · пятница</span></div>
+      <div class="row">Крайний срок старта<span class="r-end">12.08</span></div>
+      <div class="row">После не планировать<span class="r-end">операции стоимости 3</span></div>
+      
+    </div>
+  </div>
+
+  <div class="stack">
+    <div class="card">
+      <div class="card-h"><h3>Расход энергии</h3><span class="chip on">3 из 3</span></div>
+      <div class="note" style="margin-bottom:12px">Стоимость набирается из четырёх источников, не из одного.</div>
+
+      <div class="row" style="align-items:flex-start"><div style="flex:1">Очередь и ожидание<div class="r-sub">сенсорная перегрузка · неопределённость срока</div>
+        <div class="bar warn" style="margin-top:5px"><i style="width:85%"></i></div></div></div>
+      <div class="row" style="align-items:flex-start"><div style="flex:1">Взаимодействие с представителями<div class="r-sub">социальное напряжение, зависимость от чужого решения</div>
+        <div class="bar warn" style="margin-top:5px"><i style="width:70%"></i></div></div></div>
+      <div class="row" style="align-items:flex-start"><div style="flex:1">Следование чужим правилам<div class="r-sub">когнитивная однородность — концентрация на форме</div>
+        <div class="bar" style="margin-top:5px"><i style="width:55%"></i></div></div></div>
+      <div class="row" style="align-items:flex-start;border-bottom:none"><div style="flex:1">Невозможность влиять<div class="r-sub">срок и исход не в твоих руках</div>
+        <div class="bar warn" style="margin-top:5px"><i style="width:75%"></i></div></div></div>
+
+      <div class="divider" style="margin:14px 0"></div>
+      <div class="row">Правило<span class="r-end">не более одной процедуры в день</span></div>
+      <div class="hint">Профиль конкретной системы отличается: онлайн-подача не даёт очереди и социального напряжения, но сохраняет два других источника.</div>
+    </div>
+
+    <details class="card">
+      <summary class="card-h" style="cursor:pointer;list-style:none;margin-bottom:0"><h3>Почему это отдельная сущность</h3><span class="chip">справка</span></summary>
+      <div style="margin-top:12px">
+        <div class="note">Единственный тип препятствия, где <strong>алгоритм задан не тобой</strong>. Оптимизировать его нельзя, можно только пройти.</div>
+        <div class="divider" style="margin:12px 0"></div>
+        <div class="row">Операции всегда<span class="r-end"><span class="chip warn">ожидание</span></span></div>
+        <div class="row">Первое прохождение<span class="r-end"><span class="chip on">глубина 2</span></span></div>
+        <div class="row">Представитель<span class="r-end"><span class="cat c-green">зелёная</span></span></div>
+        <div class="row">Облик отношений<span class="r-end">бескорыстный</span></div>
+        <div class="hint">Лицо выполняет возложенные обязанности — не выстраивать взаимовыгоду там, где её нет.</div>
+      </div>
+    </details>
+
+    <div class="card">
+      <div class="card-h"><h3>Связанные цели</h3></div>
+      <div class="row"><span class="cells-mini" data-cp="3" data-done="1"></span> Выход на сообщество<span class="r-end">1 система</span></div>
+      <div class="row"><span class="cells-mini" data-cp="5" data-done="1"></span> Резервный фонд<span class="r-end">2 системы</span></div>
+    </div>
+  </div>
+</div>
+
+</main>
+</body>
+</html>
