@@ -467,7 +467,6 @@ function OneOffOperationForm({
         microVersion: null,
         afterId: null,
         notBeforeMin: null,
-        templateOpId: null,
         overrideKind: 'нет',
         instanceNote: null,
         energyTypeOverride: null,
@@ -747,7 +746,7 @@ function InstanceEditForm({
    * Название редактируется в режиме «план» отдельно от остальных полей
    * (задача 7, часть 4) — сохраняется на blur, тем же принципом, что
    * заголовок операции шаблона на RhythmsPage. 'замена' — операция
-   * экземпляра, шаблон (CycleOp) не трогает.
+   * экземпляра, шаблон (Cycle) не трогает.
    */
   async function saveTitle() {
     if (!op.cycleDayId || title.trim() === '' || title === op.title) return

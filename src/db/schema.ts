@@ -277,12 +277,6 @@ export interface Operation {
    * (см. Время.md#АВТОНОМНЫЙ_ИНТЕРВАЛ, задача 3, часть 3).
    */
   notBeforeMin: number | null
-  /**
-   * Для операций экземпляра цикла (cycleDayId ≠ null): id CycleOp,
-   * состав которого унаследован. null — операция добавлена только
-   * на сегодня, в шаблоне её нет (см. Циклы.md#Экземпляр_создаётся_из_периодичности).
-   */
-  templateOpId: string | null
   /** Что сделано с унаследованной операцией сегодня. Не трогает шаблон. */
   overrideKind: OperationOverride
   /**
@@ -369,44 +363,23 @@ export interface Cycle {
    * должен быть один, профиль дня.
    */
   profiles: DayProfile[]
-}
-
-export interface CycleOp {
-  id: string
-  cycleId: string
-  code: string
-  title: string
-  /** 0 — значение по умолчанию для операции цикла (см. задача 3, п. 1.1). */
+  /**
+   * Поля бывшего CycleOp, перенесённые прямо на цикл (задача 9.5): у
+   * цикла ровно одна операция, отдельная сущность-строка не нужна
+   * (см. Циклы.md#ЦИКЛ_—_ЭТО_ОДНО_ДЕЛО_С_РИТМОМ). 0 — значение по
+   * умолчанию для стоимости (см. задача 3, п. 1.1).
+   */
+  durationMin: number | null
   energyCost: EnergyCost
-  /** Задаётся раз на шаблоне — при создании экземпляра дня копируется в Operation.effort без ручного ввода. */
+  /** Задаётся раз на цикле — при создании экземпляра дня копируется в Operation.effort без ручного ввода. */
   effort: boolean
   microVersion: string | null
-  /** Оценка длительности — цикл занимает окно всегда, вне зависимости от energyCost (см. задача 3, п. 1.3). */
-  durationMin: number | null
-  idx: number
-  /**
-   * Окно этой конкретной операции шаблона — если задано, побеждает над
-   * Cycle.window (см. задача 6, часть 5.1: цикл «Дорога» задаёт окно не
-   * на себе, а раздельно на операциях «Дорога в офис»/«Дорога домой»,
-   * т.к. это разные поездки в разное время суток, а не один интервал).
-   * null — наследует окно цикла, как было раньше.
-   */
-  window: WindowCode | null
-  /**
-   * Место этой конкретной операции шаблона — если задано, побеждает над
-   * Cycle.placeId, тем же принципом, что window (задача 7, п. 6.1).
-   * null — наследует место цикла, как раньше (единственный источник места
-   * до этой задачи). Даёт разным операциям одного цикла разные факторы
-   * нагрузки места, если понадобится — раньше место можно было задать
-   * только на цикле целиком.
-   */
-  placeId: string | null
 }
 
 export type CycleInstanceStatus = 'запланирован' | 'частично' | 'выполнен' | 'пропущен'
 
 /**
- * Экземпляр дня. Шаблон (Cycle+CycleOp) не знает ни про даты, ни про
+ * Экземпляр дня. Шаблон (Cycle) не знает ни про даты, ни про
  * выполнение — это единственное место, где живут отметки (см.
  * Циклы.md#Шаблон_и_экземпляр). Операции самого экземпляра — обычные
  * строки operations с cycleDayId = этот id: CLAUDE.md запрещает
@@ -661,7 +634,6 @@ export class SusDb extends Dexie {
   checkpoints!: EntityTable<Checkpoint, 'id'>
   operations!: EntityTable<Operation, 'id'>
   cycles!: EntityTable<Cycle, 'id'>
-  cycleOps!: EntityTable<CycleOp, 'id'>
   cycleInstances!: EntityTable<CycleInstance, 'id'>
   contacts!: EntityTable<Contact, 'id'>
   interactions!: EntityTable<Interaction, 'id'>
@@ -833,13 +805,15 @@ export class SusDb extends Dexie {
         await tx
           .table('cycleOps')
           .toCollection()
-          .modify((op: CycleOp) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма CycleOp, снятая целиком задачей 9.5
+          .modify((op: any) => {
             op.durationMin = null
           })
         await tx
           .table('operations')
           .toCollection()
-          .modify((op: Operation) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- templateOpId снят задачей 9.5, здесь ещё существовал
+          .modify((op: any) => {
             op.templateOpId = null
             op.overrideKind = 'нет'
             op.notBeforeMin = null
@@ -1037,7 +1011,8 @@ export class SusDb extends Dexie {
         await tx
           .table('cycleOps')
           .toCollection()
-          .modify((op: CycleOp) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма CycleOp, снятая целиком задачей 9.5
+          .modify((op: any) => {
             op.window = null
           })
 
@@ -1123,10 +1098,10 @@ export class SusDb extends Dexie {
         await tx
           .table('cycleOps')
           .toCollection()
-          .modify((op: CycleOp) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма CycleOp, снятая целиком задачей 9.5
+          .modify((op: any) => {
             if (op.window && !validCodes.has(op.window)) op.window = null
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма CycleOp версий 1–7, до появления placeId
-            ;(op as any).placeId = null
+            op.placeId = null
           })
 
         await tx
@@ -1190,6 +1165,75 @@ export class SusDb extends Dexie {
           .toCollection()
           .modify((op: Operation) => {
             op.zoneId = null
+          })
+      })
+
+    /**
+     * Аддитивно, кроме одного явного сноса таблицы (задача 9.5, см.
+     * Циклы.md#ЦИКЛ_—_ЭТО_ОДНО_ДЕЛО_С_РИТМОМ): у цикла ровно одна
+     * операция, `CycleOp` как отдельная сущность-строка снимается целиком.
+     *   - cycles: durationMin/energyCost/effort/microVersion — новые
+     *     поля, перенос best-effort по числу CycleOp у цикла. Ровно один —
+     *     его значения копируются на цикл. Ноль или больше одного — цикл
+     *     получает значения по умолчанию (durationMin: null, energyCost:
+     *     0, effort: false, microVersion: null); больше одного — сигнал,
+     *     что цикл давно пора было разделить на несколько (см. Циклы.md),
+     *     решение ручное, не автоматическое, поэтому не выбирается —
+     *     только диагностика в консоли (см. задача 9.5, «Данные»);
+     *   - cycleOps: таблица удаляется целиком;
+     *   - operations: templateOpId удаляется — с уходом CycleOp это поле
+     *     не несёт смысла отдельно от cycleDayId → CycleInstance →
+     *     cycleId (единственная связь операции экземпляра с шаблоном).
+     */
+    this.version(10)
+      .stores({ cycleOps: null })
+      .upgrade(async (tx) => {
+        const legacyOps = (await tx.table('cycleOps').toArray()) as Array<{
+          cycleId: string
+          durationMin: number | null
+          energyCost: EnergyCost
+          effort: boolean
+          microVersion: string | null
+        }>
+        const byCycle = new Map<string, typeof legacyOps>()
+        for (const op of legacyOps) {
+          byCycle.set(op.cycleId, [...(byCycle.get(op.cycleId) ?? []), op])
+        }
+
+        let ambiguous = 0
+        await tx
+          .table('cycles')
+          .toCollection()
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- форма цикла версий 1–9, до появления durationMin/energyCost/effort/microVersion
+          .modify((c: any) => {
+            const ops = byCycle.get(c.id) ?? []
+            if (ops.length === 1) {
+              c.durationMin = ops[0].durationMin
+              c.energyCost = ops[0].energyCost
+              c.effort = ops[0].effort
+              c.microVersion = ops[0].microVersion
+            } else {
+              c.durationMin = null
+              c.energyCost = 0
+              c.effort = false
+              c.microVersion = null
+              if (ops.length > 1) ambiguous++
+            }
+          })
+        if (ambiguous > 0) {
+          // Диагностика запуска миграции, не телеметрия — остаётся в
+          // консоли разработчика, никуда не отправляется (см. CLAUDE.md).
+          console.info(
+            `Миграция v10: у ${ambiguous} циклов было больше одной операции шаблона — поля сброшены к значениям по умолчанию, цикл стоит разделить на несколько вручную (см. Циклы.md)`,
+          )
+        }
+
+        await tx
+          .table('operations')
+          .toCollection()
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- templateOpId снят задачей 9.5
+          .modify((op: any) => {
+            delete op.templateOpId
           })
       })
   }

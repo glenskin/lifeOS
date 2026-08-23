@@ -80,7 +80,6 @@ function operationInput(owner: {
     microVersion: null,
     afterId: null,
     notBeforeMin: null,
-    templateOpId: null,
     overrideKind: 'нет' as const,
     instanceNote: null,
     energyTypeOverride: null,

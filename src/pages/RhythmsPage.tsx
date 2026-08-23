@@ -4,15 +4,12 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/schema'
 import type {
   Cycle,
-  CycleOp,
   CyclePeriodicity,
   DayProfile,
   DayWindow,
   Directive,
   EnergyCost,
   EnergyType,
-  Place,
-  WindowCode,
   Zone,
 } from '../db/schema'
 import {
@@ -23,9 +20,6 @@ import {
   createCycle,
   updateCycle,
   deleteCycle,
-  createCycleOp,
-  updateCycleOp,
-  deleteCycleOp,
   triggerOccasionInstance,
   resetAndReseed,
   ensureDayForDate,
@@ -428,10 +422,9 @@ function describeCycleWhen(cycle: Pick<Cycle, 'periodicity' | 'profiles'>): stri
   return `${describeCyclePeriodicity(cycle)} ${profileText}`
 }
 
-/** Окно в свёрнутой строке цикла (задача 8, п. 1.1): своё окно, унаследованное от операций или «в любое время». */
-function cycleWindowLabel(cycle: Cycle, ops: CycleOp[] | undefined, windows: DayWindow[]): string {
+/** Окно в свёрнутой строке цикла (задача 8, п. 1.1): своё окно или «в любое время». */
+function cycleWindowLabel(cycle: Cycle, windows: DayWindow[]): string {
   if (cycle.window) return windows.find((w) => w.code === cycle.window)?.title ?? cycle.window
-  if ((ops ?? []).some((op) => op.window !== null)) return 'по операциям'
   return 'в любое время'
 }
 
@@ -529,6 +522,10 @@ function NewCycleForm({
       paused: false,
       collapseOnToday: false,
       profiles: [],
+      durationMin: null,
+      energyCost: 0,
+      effort: false,
+      microVersion: null,
     })
     setTitle('')
     setZoneId('')
@@ -597,13 +594,18 @@ function CycleEditor({
   open: boolean
   onToggle: () => void
 }) {
-  const ops = useLiveQuery(() => db.cycleOps.where('cycleId').equals(cycle.id).sortBy('idx'), [cycle.id])
   const places = useLiveQuery(() => db.places.toArray(), [])
   const availableZones = zones.filter((z) => z.directiveId === cycle.directiveId)
   // Раскрывается по «ограничить профилями» (задача 8, п. 1.4) — по
   // умолчанию свёрнут, выбранные профили показываются тегами и без
   // раскрытия.
   const [profilesOpen, setProfilesOpen] = useState(false)
+  // Микроверсию раскрывают не все циклы — тот же приём, что у параметров
+  // операции на GoalPage (задача 9.5).
+  const [microOpen, setMicroOpen] = useState(false)
+  const [title, setTitle] = useState(cycle.title)
+  const [duration, setDuration] = useState(cycle.durationMin === null ? '' : String(cycle.durationMin))
+  const [microVersion, setMicroVersion] = useState(cycle.microVersion ?? '')
 
   async function patch(changes: Partial<Omit<Cycle, 'id'>>) {
     await updateCycle(cycle.id, changes)
@@ -628,23 +630,41 @@ function CycleEditor({
     await patch({ periodicity: { kind: 'дни_недели', days } })
   }
 
-  const collapsePreviewCount = ops?.length ?? 0
-  const collapsePreviewMin = (ops ?? []).reduce((s, op) => s + (op.durationMin ?? 0), 0)
+  async function saveTitle() {
+    if (title.trim() !== '' && title !== cycle.title) await patch({ title: title.trim() })
+  }
+  async function saveDuration() {
+    const n = duration === '' ? null : Number(duration)
+    if (n !== cycle.durationMin) await patch({ durationMin: n })
+  }
+  async function saveMicroVersion() {
+    const n = microVersion.trim() === '' ? null : microVersion.trim()
+    if (n !== cycle.microVersion) await patch({ microVersion: n })
+  }
 
   return (
     <div>
       <div className="row collapse-row" onClick={onToggle}>
         {cycle.title}
         <span className="r-end">
-          <span>{describeCyclePeriodicity(cycle)} · {cycleWindowLabel(cycle, ops, windows)}</span>
+          <span>{describeCyclePeriodicity(cycle)} · {cycleWindowLabel(cycle, windows)}</span>
           {cycle.paused && <span className="chip warn">на паузе</span>}
-          {ops && ops.length === 0 && <span className="chip warn">без операций</span>}
           <CycleMenu onDelete={() => deleteCycle(cycle.id)} />
           <span className="car">{open ? '▾' : '▸'}</span>
         </span>
       </div>
       {open && (
         <div style={{ paddingLeft: 20, margin: '4px 0 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div>
+            <label className="f-l">Название</label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              onBlur={saveTitle}
+              style={{ maxWidth: 260 }}
+            />
+          </div>
           <div className="field-row">
             <div>
               <label className="f-l">Директива</label>
@@ -679,14 +699,21 @@ function CycleEditor({
                 value={cycle.window ?? ''}
                 onChange={(e) => patch({ window: e.target.value || null })}
               >
-                {/* Задача 7, п. 6.6: если операции сами задают окно (как у
-                    «Дороги» — «В офис»/«Домой»), пустой выбор здесь — не
-                    незаполненное поле, а намеренное «смотри на операции». */}
-                <option value="">
-                  {(ops ?? []).some((op) => op.window !== null) ? 'задаётся у операций' : 'в любое время'}
-                </option>
+                <option value="">в любое время</option>
                 {windows?.map((w) => (
                   <option key={w.code} value={w.code}>{w.title}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="f-l">Место</label>
+              <select
+                value={cycle.placeId ?? ''}
+                onChange={(e) => patch({ placeId: e.target.value || null })}
+              >
+                <option value="">без места</option>
+                {places?.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
               </select>
             </div>
@@ -835,46 +862,71 @@ function CycleEditor({
               />
               фоновое дело
             </label>
-            {cycle.collapseOnToday && collapsePreviewCount > 0 && (
+            {cycle.collapseOnToday && (
               <div className="r-sub" style={{ marginTop: 4 }}>
-                свернётся в «{cycle.title} · {collapsePreviewCount} {collapsePreviewCount === 1 ? 'дело' : 'дел'} · {collapsePreviewMin} мин»
+                свернётся в «{cycle.title} · 1 дело · {cycle.durationMin ?? 0} мин»
               </div>
             )}
           </div>
 
+          <div className="field-row">
+            <div>
+              <label className="f-l">Минут</label>
+              <input
+                type="number"
+                min={0}
+                value={duration}
+                onChange={(e) => setDuration(e.target.value)}
+                onBlur={saveDuration}
+                style={{ width: 90 }}
+                placeholder="мин"
+              />
+            </div>
+            <div>
+              <label className="f-l">Сколько сил</label>
+              <div style={{ display: 'flex', gap: 3 }}>
+                {COST_LABELS.map(({ cost, label }) => (
+                  <button
+                    key={cost}
+                    type="button"
+                    className={`btn${cycle.energyCost === cost ? ' p' : ''}`}
+                    style={{ padding: '2px 7px', fontSize: 11 }}
+                    onClick={() => patch({ energyCost: cost })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <input type="checkbox" checked={cycle.effort} onChange={(e) => patch({ effort: e.target.checked })} />
+              усилие
+            </label>
+          </div>
+
+          {/* Микроверсия нужна не всем циклам — раскрывается по клику, тот
+              же приём, что у параметров операции на GoalPage (задача 9.5). */}
           <div>
-            <div className="card-h" style={{ marginBottom: 6 }}>
-              <h3>Операции</h3>
-            </div>
-            {/* Подсказка про общий ритм — один раз здесь, не при каждом
-                добавлении операции (задача 8, п. 1.6). */}
-            <div className="note" style={{ marginBottom: 8 }}>
-              У операций цикла общий ритм. Если ритмы разные — заведите отдельный цикл.
-            </div>
-            {ops && ops.length > 0 ? (
-              ops.map((op) => (
-                <CycleOpRow
-                  key={op.id}
-                  op={op}
-                  windows={windows ?? []}
-                  places={places ?? []}
-                  cycleWindow={cycle.window}
-                  cyclePlaceId={cycle.placeId}
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: '2px 8px', fontSize: 11 }}
+              onClick={() => setMicroOpen((v) => !v)}
+            >
+              {microOpen || cycle.microVersion ? 'микроверсия' : 'микроверсия…'}
+            </button>
+            {(microOpen || cycle.microVersion) && (
+              <div style={{ marginTop: 6, maxWidth: 300 }}>
+                <input
+                  type="text"
+                  placeholder="Минимальный вариант на дни с низким ресурсом"
+                  value={microVersion}
+                  onChange={(e) => setMicroVersion(e.target.value)}
+                  onBlur={saveMicroVersion}
+                  style={{ width: '100%' }}
                 />
-              ))
-            ) : (
-              <div className="empty" style={{ padding: '6px 0' }}>
-                Операций нет — цикл никогда не покажет ничего на «Сегодня», пока не появится хотя бы одна
               </div>
             )}
-            <NewCycleOpForm
-              cycleId={cycle.id}
-              nextIdx={ops?.length ?? 0}
-              windows={windows ?? []}
-              places={places ?? []}
-              cycleWindow={cycle.window}
-              cyclePlaceId={cycle.placeId}
-            />
           </div>
         </div>
       )}
@@ -915,176 +967,9 @@ function CycleMenu({ onDelete }: { onDelete: () => void }) {
   )
 }
 
-/** Подтверждение — цикл вместе с шаблонными операциями удаляется без возможности отмены (см. repo.ts#deleteCycle). */
+/** Подтверждение — цикл удаляется без возможности отмены (см. repo.ts#deleteCycle). */
 async function deleteCycleWithConfirm(onDelete: () => void) {
-  if (window.confirm('Удалить цикл вместе с операциями шаблона? Экземпляры дней останутся в истории.')) {
+  if (window.confirm('Удалить цикл? Экземпляры дней останутся в истории.')) {
     onDelete()
   }
-}
-
-function CycleOpRow({
-  op,
-  windows,
-  places,
-  cycleWindow,
-  cyclePlaceId,
-}: {
-  op: CycleOp
-  windows: DayWindow[]
-  places: Place[]
-  cycleWindow: WindowCode | null
-  cyclePlaceId: string | null
-}) {
-  const [title, setTitle] = useState(op.title)
-  const [duration, setDuration] = useState(op.durationMin === null ? '' : String(op.durationMin))
-  const [saved, flash] = useSavedFlash()
-
-  async function saveTitle() {
-    if (title !== op.title) {
-      await updateCycleOp(op.id, { title })
-      flash()
-    }
-  }
-  async function saveDuration() {
-    const n = duration === '' ? null : Number(duration)
-    if (n !== op.durationMin) {
-      await updateCycleOp(op.id, { durationMin: n })
-      flash()
-    }
-  }
-
-  const inheritedTitle = windows.find((w) => w.code === cycleWindow)?.title ?? 'в любое время'
-  const inheritedPlace = places.find((p) => p.id === cyclePlaceId)?.name ?? 'без места'
-
-  return (
-    <div className="row" style={{ padding: '4px 0' }}>
-      <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} style={{ maxWidth: 220 }} />
-      <span className="r-end">
-        {saved && <span className="chip ok">сохранено</span>}
-        <select
-          value={op.window ?? ''}
-          onChange={(e) => updateCycleOp(op.id, { window: e.target.value || null })}
-        >
-          <option value="">{inheritedTitle} (унаследовано)</option>
-          {windows.map((w) => (
-            <option key={w.code} value={w.code}>{w.title}</option>
-          ))}
-        </select>
-        <select
-          value={op.placeId ?? ''}
-          onChange={(e) => updateCycleOp(op.id, { placeId: e.target.value || null })}
-        >
-          <option value="">{inheritedPlace} (унаследовано)</option>
-          {places.map((p) => (
-            <option key={p.id} value={p.id}>{p.name}</option>
-          ))}
-        </select>
-        <input
-          type="number"
-          min={0}
-          value={duration}
-          onChange={(e) => setDuration(e.target.value)}
-          onBlur={saveDuration}
-          style={{ width: 70 }}
-          placeholder="мин"
-        />
-        <div style={{ display: 'flex', gap: 3 }}>
-          {COST_LABELS.map(({ cost, label }) => (
-            <button
-              key={cost}
-              type="button"
-              className={`btn${op.energyCost === cost ? ' p' : ''}`}
-              style={{ padding: '2px 7px', fontSize: 11 }}
-              onClick={() => updateCycleOp(op.id, { energyCost: cost })}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
-          <input type="checkbox" checked={op.effort} onChange={(e) => updateCycleOp(op.id, { effort: e.target.checked })} />
-          усилие
-        </label>
-        <button className="btn" type="button" onClick={() => deleteCycleOp(op.id)}>удалить</button>
-      </span>
-    </div>
-  )
-}
-
-function NewCycleOpForm({
-  cycleId,
-  nextIdx,
-  windows,
-  places,
-  cycleWindow,
-  cyclePlaceId,
-}: {
-  cycleId: string
-  nextIdx: number
-  windows: DayWindow[]
-  places: Place[]
-  cycleWindow: WindowCode | null
-  cyclePlaceId: string | null
-}) {
-  const [title, setTitle] = useState('')
-  const [window, setWindow] = useState('')
-  const [placeId, setPlaceId] = useState('')
-
-  const inheritedTitle = windows.find((w) => w.code === cycleWindow)?.title ?? 'в любое время'
-  const inheritedPlace = places.find((p) => p.id === cyclePlaceId)?.name ?? 'без места'
-
-  async function submit(e: FormEvent) {
-    e.preventDefault()
-    if (!title.trim()) return
-    await createCycleOp({
-      cycleId,
-      // Типовым случаем в шаблоне ставится дешёвый вариант (см. задача 4,
-      // п. 3.4) — перегрузить вверх в конкретный день пользователь не
-      // забудет, а обратное завышало бы бюджет систематически.
-      code: title.trim().slice(0, 2).toLowerCase(),
-      title: title.trim(),
-      energyCost: 0,
-      effort: false,
-      microVersion: null,
-      durationMin: null,
-      idx: nextIdx,
-      window: window || null,
-      placeId: placeId || null,
-    })
-    setTitle('')
-    setWindow('')
-    setPlaceId('')
-  }
-
-  // Только название до ввода (задача 8, п. 1.7): пустая строка раньше
-  // тянула два выпадающих списка с «унаследовано» и выглядела как
-  // заполненная запись. Окно и место раскрываются после ввода названия.
-  return (
-    <form onSubmit={submit} style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-      <input
-        type="text"
-        placeholder="Новая операция шаблона"
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        style={{ flex: '1 1 auto' }}
-      />
-      {title.trim() !== '' && (
-        <>
-          <select value={window} onChange={(e) => setWindow(e.target.value)}>
-            <option value="">{inheritedTitle} (унаследовано)</option>
-            {windows.map((w) => (
-              <option key={w.code} value={w.code}>{w.title}</option>
-            ))}
-          </select>
-          <select value={placeId} onChange={(e) => setPlaceId(e.target.value)}>
-            <option value="">{inheritedPlace} (унаследовано)</option>
-            {places.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
-        </>
-      )}
-      <button className="btn" type="submit">+</button>
-    </form>
-  )
 }

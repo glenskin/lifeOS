@@ -409,7 +409,6 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
         microVersion: null,
         afterId: afterVal,
         notBeforeMin: null,
-        templateOpId: null,
         overrideKind: 'нет',
         instanceNote: null,
         energyTypeOverride: asksType ? energyTypeOverride : null,

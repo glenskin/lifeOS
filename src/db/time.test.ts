@@ -22,7 +22,6 @@ import {
   updateOperation,
   getOperation,
   createCycle,
-  createCycleOp,
   ensureInstances,
 } from './repo'
 import { computeWindowCapacity, computeDayBudget, canPlanOperation, shouldCheckPlanning } from './computed'
@@ -35,7 +34,6 @@ beforeEach(async () => {
     db.days.clear(),
     db.windows.clear(),
     db.cycles.clear(),
-    db.cycleOps.clear(),
     db.cycleInstances.clear(),
   ])
   await db.windows.bulkPut(WINDOWS)
@@ -94,7 +92,6 @@ function operationInput(
     microVersion: null,
     afterId: null,
     notBeforeMin: null,
-    templateOpId: null,
     overrideKind: 'нет',
     instanceNote: null,
     energyTypeOverride: null,
@@ -192,11 +189,11 @@ describe('canPlanOperation — обе проверки: энергия и вре
     const cpId = await newCheckpointId()
     const onDate = '2026-03-13'
 
-    const cycleId = await createCycle({
+    await createCycle({
       directiveId: 3,
       zoneId: 'zone-test',
       code: 'н',
-      title: 'Наём',
+      title: 'Рабочий день',
       periodicity: { kind: 'без_ограничения' },
       window: 'день',
       dependsOnCycleId: null,
@@ -205,18 +202,10 @@ describe('canPlanOperation — обе проверки: энергия и вре
       paused: false,
       collapseOnToday: false,
       profiles: [],
-    })
-    await createCycleOp({
-      cycleId,
-      code: 'нA',
-      title: 'Рабочий день',
+      durationMin: 360,
       energyCost: 2,
       effort: false,
       microVersion: null,
-      durationMin: 360,
-      idx: 0,
-      window: null,
-      placeId: null,
     })
 
     // Экземпляр цикла найма на сегодня занимает всю вместимость окна
@@ -367,7 +356,6 @@ describe('shouldCheckPlanning — когда проверять при обно�
       microVersion: null,
       afterId: null,
       notBeforeMin: null,
-      templateOpId: null,
       overrideKind: 'нет',
       instanceNote: null,
       energyTypeOverride: null,

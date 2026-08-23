@@ -211,21 +211,25 @@ describe('миграция v3 → v4', () => {
 
     const op = (await db.operations.get('op-legacy-v3')) as Operation
     expect(op.title).toBe('Операция версии 3')
-    expect(op.templateOpId).toBeNull()
+    expect(op).not.toHaveProperty('templateOpId')
     expect(op.overrideKind).toBe('нет')
     expect(op.notBeforeMin).toBeNull()
     expect(op.doneAtTs).toBeNull()
-
-    const cycleOp = (await db.cycleOps.get('cycle-op-legacy')) as { durationMin: number | null }
-    expect(cycleOp.durationMin).toBeNull()
 
     const daily = (await db.cycles.get('cycle-daily')) as Cycle
     // v8 переименовывает 'ежедневно' → 'без_ограничения' (задача 7, п.
     // 6.3) и снимает physicalActivity (п. 6.5) — открытие через db
     // прогоняет и это, наблюдается «из вторых рук» (см. migration-v8.test.ts).
+    // v10 (задача 9.5) снимает CycleOp целиком: у 'cycle-daily' был ровно
+    // один CycleOp ('cycle-op-legacy') — его поля (обнулённый v4→v5
+    // durationMin включительно) переносятся на цикл.
     expect(daily.periodicity).toEqual({ kind: 'без_ограничения' })
     expect(daily.paused).toBe(false)
     expect(daily).not.toHaveProperty('physicalActivity')
+    expect(daily.durationMin).toBeNull()
+    expect(daily.energyCost).toBe(1)
+    expect(daily.effort).toBe(false)
+    expect(daily.microVersion).toBeNull()
 
     const weekdays = (await db.cycles.get('cycle-weekdays')) as Cycle
     expect(weekdays.periodicity).toEqual({ kind: 'дни_недели', days: [2, 5] })

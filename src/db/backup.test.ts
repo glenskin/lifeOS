@@ -60,7 +60,6 @@ async function populate(): Promise<void> {
     microVersion: null,
     afterId: null,
     notBeforeMin: null,
-    templateOpId: null,
     overrideKind: 'нет',
     instanceNote: null,
     energyTypeOverride: null,
@@ -115,7 +114,10 @@ describe('backup', () => {
     expect(backup.tables.operations).toHaveLength(1)
     expect(backup.tables.days).toHaveLength(1)
     expect(backup.tables.contacts).toHaveLength(1)
-    expect(backup.tables.cycles).toHaveLength(15)
+    // Задача 9.5 сняла CycleOp: наём (2+3) и уборка (5) разрезаны на
+    // отдельные циклы вместо операций внутри одного (см. Циклы.md#ЦИКЛ_—_
+    // ЭТО_ОДНО_ДЕЛО_С_РИТМОМ) — 15 циклов стало 22.
+    expect(backup.tables.cycles).toHaveLength(22)
     // Пустые таблицы тоже присутствуют в бэкапе — просто пустым массивом.
     // populate() не вызывает ensureInstances, поэтому экземпляров ещё нет.
     expect(backup.tables.cycleInstances).toEqual([])

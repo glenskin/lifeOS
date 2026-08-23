@@ -18,7 +18,7 @@
 import { describe, expect, it } from 'vitest'
 import Dexie from 'dexie'
 import { db } from './schema'
-import type { Cycle, CycleOp } from './schema'
+import type { Cycle } from './schema'
 
 describe('миграция v6 → v7', () => {
   it('добавляет profiles циклам, window операциям шаблона, обнуляет артефакт вместимости', async () => {
@@ -100,11 +100,13 @@ describe('миграция v6 → v7', () => {
     // общий синглтон, дальше до текущей версии. profileWindows — таблица
     // версий 5–7, удалена целиком миграцией v8 (задача 7, п. 1.1): её
     // артефакт-проверка здесь больше не наблюдаема через db, table сама
-    // по себе больше не существует (см. migration-v8.test.ts).
+    // по себе больше не существует (см. migration-v8.test.ts). CycleOp
+    // снята целиком миграцией v10 (задача 9.5): у 'cycle-legacy' был ровно
+    // один CycleOp ('op-legacy') — его поля переносятся на цикл.
     const cycle = (await db.cycles.get('cycle-legacy')) as Cycle
     expect(cycle.profiles).toEqual([])
-
-    const op = (await db.cycleOps.get('op-legacy')) as CycleOp
-    expect(op.window).toBeNull()
+    expect(cycle.energyCost).toBe(1)
+    expect(cycle.effort).toBe(false)
+    expect(cycle.durationMin).toBeNull()
   })
 })

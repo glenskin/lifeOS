@@ -23,7 +23,6 @@ import type {
   Checkpoint,
   Operation,
   Cycle,
-  CycleOp,
   CycleInstance,
   OperationOverride,
   Directive,
@@ -230,10 +229,10 @@ export async function deleteOperation(id: string): Promise<void> {
 }
 
 /* ────────────────────────────────────────────────────────────
-   Циклы: шаблон (Cycle + CycleOp) отдельно от экземпляра дня
-   (CycleInstance). Операции экземпляра — обычные строки operations
-   с cycleDayId = id экземпляра: единый общий владелец, как у
-   checkpointId/procStepId (см. schema.ts#assertSingleOwner, CLAUDE.md).
+   Циклы: шаблон (Cycle) отдельно от экземпляра дня (CycleInstance).
+   Операции экземпляра — обычные строки operations с cycleDayId = id
+   экземпляра: единый общий владелец, как у checkpointId/procStepId
+   (см. schema.ts#assertSingleOwner, CLAUDE.md).
    ──────────────────────────────────────────────────────────── */
 
 export type NewCycle = Omit<Cycle, 'id'> & { id?: string }
@@ -253,19 +252,6 @@ export async function getCycle(id: string): Promise<Cycle | undefined> {
 
 export async function listCycles(): Promise<Cycle[]> {
   return db.cycles.toArray()
-}
-
-export type NewCycleOp = Omit<CycleOp, 'id'> & { id?: string }
-
-export async function createCycleOp(input: NewCycleOp): Promise<string> {
-  const op: CycleOp = { ...input, id: input.id ?? crypto.randomUUID() }
-  await db.cycleOps.add(op)
-  await syncCycleInstanceToday(op.cycleId)
-  return op.id
-}
-
-export async function listCycleOps(cycleId: string): Promise<CycleOp[]> {
-  return db.cycleOps.where('cycleId').equals(cycleId).sortBy('idx')
 }
 
 /**
@@ -405,46 +391,39 @@ function cycleInstanceId(cycleId: string, onDate: string): string {
 }
 
 /**
- * id = instanceId:templateOpId, не crypto.randomUUID(): та же причина,
- * что и у cycleInstanceId — добавление операций экземпляра происходит
- * не только внутри одной транзакции первого порождения, но и отдельно,
- * при докидывании операций, добавленных в шаблон уже после того, как
- * экземпляр существует (см. addMissingInstanceOps). Детерминированный
- * ключ делает эту докидку безопасной при конкурентных вызовах: .add()
+ * id = instanceId:op, не crypto.randomUUID(): экземпляр цикла всегда
+ * порождает ровно одну операцию (задача 9.5 — у цикла ровно одна
+ * операция, см. Циклы.md#ЦИКЛ_—_ЭТО_ОДНО_ДЕЛО_С_РИТМОМ), а
+ * ensureInstanceOperation вызывается и при первом порождении экземпляра,
+ * и при каждом последующем обращении к уже существующему. Детерминированный
+ * ключ делает повторный вызов безопасным при конкурентных вызовах: .add()
  * дублирующего id бросает, конкурентный вызов ловит это и не плодит
- * вторую операцию под тот же templateOpId.
+ * вторую операцию под тот же экземпляр.
  */
-function instanceOperationId(instanceId: string, templateOpId: string): string {
-  return `${instanceId}:${templateOpId}`
+function instanceOperationId(instanceId: string): string {
+  return `${instanceId}:op`
 }
 
-/**
- * Строит операцию экземпляра из операции шаблона — общая логика между
- * первым порождением экземпляра и докидыванием операций, добавленных в
- * шаблон после того, как экземпляр уже существует (addMissingInstanceOps).
- */
-function buildInstanceOperation(cycle: Cycle, instanceId: string, onDate: string, tOp: CycleOp): Operation {
+/** Строит операцию экземпляра из полей цикла — цикл и есть шаблон одной операции. */
+function buildInstanceOperation(cycle: Cycle, instanceId: string, onDate: string): Operation {
   return {
-    id: instanceOperationId(instanceId, tOp.id),
+    id: instanceOperationId(instanceId),
     checkpointId: null,
     cycleDayId: instanceId,
     procStepId: null,
     zoneId: null,
-    // Место операции шаблона побеждает над местом цикла — тот же
-    // принцип, что у window (задача 7, п. 6.1).
-    placeId: tOp.placeId ?? cycle.placeId,
+    placeId: cycle.placeId,
     contactId: null,
-    code: tOp.code,
-    title: tOp.title,
+    code: cycle.code,
+    title: cycle.title,
     kind: 'действие',
     status: 'не_начата',
-    energyCost: tOp.energyCost,
+    energyCost: cycle.energyCost,
     precision: false,
-    effort: tOp.effort,
-    microVersion: tOp.microVersion,
+    effort: cycle.effort,
+    microVersion: cycle.microVersion,
     afterId: null,
     notBeforeMin: null,
-    templateOpId: tOp.id,
     overrideKind: 'нет',
     instanceNote: null,
     energyTypeOverride: null,
@@ -453,42 +432,36 @@ function buildInstanceOperation(cycle: Cycle, instanceId: string, onDate: string
     doneAt: null,
     doneAtTs: null,
     // Циклы видны на «Сегодня» и занимают окно всегда — tracked
-    // на это больше не влияет (см. задача 3, п. 1.3). Окно операции
-    // шаблона побеждает над окном цикла (см. задача 6, часть 5.1).
-    window: tOp.window ?? cycle.window,
-    durationMin: tOp.durationMin,
+    // на это больше не влияет (см. задача 3, п. 1.3).
+    window: cycle.window,
+    durationMin: cycle.durationMin,
     durationActualMin: null,
   }
 }
 
 /**
- * Докидывает операции для тех CycleOp, у которых экземпляр ещё не имеет
- * соответствующей Operation — не только сразу после создания экземпляра,
- * но и при каждом обращении к уже существующему: шаблон мог получить
- * новую операцию уже после того, как экземпляр на эту дату возник (см.
- * Циклы.md, задача 6, часть 1.1). Не трогает уже материализованные
- * операции экземпляра — overrideInstanceOp/overrideInstanceFields
- * остаются единственным способом их поменять (шаблон не диктует
- * экземпляру задним числом, симметрично тому, что экземпляр не меняет
- * шаблон). Операционный id детерминирован (instanceOperationId) — при
- * гонке конкурентных вызовов дублирующая вставка бросает и просто
- * пропускается, повторно порождённая операция не плодится.
+ * Докидывает операцию экземпляра, если её ещё нет — не только сразу
+ * после создания экземпляра, но и при каждом обращении к уже
+ * существующему: экземпляр мог быть создан раньше, чем сама операция
+ * материализовалась (см. Циклы.md, задача 6, часть 1.1, исходно —
+ * докидка операций шаблона; задача 9.5 сузила это до одной операции на
+ * цикл). Не трогает уже материализованную операцию экземпляра —
+ * overrideInstanceOp/overrideInstanceFields остаются единственным
+ * способом её поменять. Операционный id детерминирован
+ * (instanceOperationId) — при гонке конкурентных вызовов дублирующая
+ * вставка бросает и просто пропускается, повторно порождённая операция
+ * не плодится.
  */
-async function addMissingInstanceOps(cycle: Cycle, instance: CycleInstance, onDate: string): Promise<void> {
-  const templateOps = await listCycleOps(cycle.id)
-  const existingOps = await db.operations.where('cycleDayId').equals(instance.id).toArray()
-  const coveredTemplateIds = new Set(existingOps.map((op) => op.templateOpId).filter(Boolean))
-
-  for (const tOp of templateOps) {
-    if (coveredTemplateIds.has(tOp.id)) continue
-    const op = buildInstanceOperation(cycle, instance.id, onDate, tOp)
-    assertSingleOwner(op)
-    try {
-      await db.operations.add(op)
-    } catch {
-      // Дубликат первичного ключа — конкурентный вызов уже добавил эту
-      // операцию первым.
-    }
+async function ensureInstanceOperation(cycle: Cycle, instance: CycleInstance, onDate: string): Promise<void> {
+  const opId = instanceOperationId(instance.id)
+  if (await db.operations.get(opId)) return
+  const op = buildInstanceOperation(cycle, instance.id, onDate)
+  assertSingleOwner(op)
+  try {
+    await db.operations.add(op)
+  } catch {
+    // Дубликат первичного ключа — конкурентный вызов уже добавил эту
+    // операцию первым.
   }
 }
 
@@ -514,9 +487,9 @@ async function ensureInstanceForCycle(cycle: Cycle, onDate: string): Promise<Cyc
     }
   }
   // Докидывается всегда, не только на свежесозданном экземпляре: чинит
-  // и уже существующие экземпляры, у которых шаблон получил операцию
-  // позже, чем возник экземпляр (та самая история бага 1.1).
-  await addMissingInstanceOps(cycle, instance, onDate)
+  // и уже существующие экземпляры, у которых операция ещё не возникла
+  // (та самая история бага 1.1).
+  await ensureInstanceOperation(cycle, instance, onDate)
   return instance
 }
 
@@ -577,7 +550,7 @@ export async function listCycleInstances(cycleId: string): Promise<CycleInstance
 /**
  * Разовая перегрузка операции экземпляра: заменить название, пропустить,
  * сократить до микроверсии или вернуть как в шаблоне. Меняет только
- * экземпляр — шаблон цикла (CycleOp) не трогается ни при каком override
+ * экземпляр — шаблон (Cycle) не трогается ни при каком override
  * (см. Циклы.md#Разовая_замена: «замена операции в цикле меняет
  * экземпляр дня, но не шаблон»). Перегрузка длительности/стоимости/
  * усилия/заметки — отдельная функция, overrideInstanceFields
@@ -608,16 +581,14 @@ export async function overrideInstanceOp(
   } else if (override === 'нет') {
     // «Вернуть как в шаблоне» — откатывает и текстовую замену, и
     // перегрузку длительности/стоимости/усилия/заметки разом
-    // (см. задача 4, п. 3.3).
-    if (op.templateOpId) {
-      const template = await db.cycleOps.get(op.templateOpId)
-      if (template) {
-        changes.title = template.title
-        changes.durationMin = template.durationMin
-        changes.energyCost = template.energyCost
-        changes.effort = template.effort
-        changes.instanceNote = null
-      }
+    // (см. задача 4, п. 3.3). Шаблон — сам цикл (задача 9.5).
+    const cycle = await db.cycles.get(instance.cycleId)
+    if (cycle) {
+      changes.title = cycle.title
+      changes.durationMin = cycle.durationMin
+      changes.energyCost = cycle.energyCost
+      changes.effort = cycle.effort
+      changes.instanceNote = null
     }
     changes.status = op.status === 'пропущена' ? 'не_начата' : op.status
   }
@@ -671,14 +642,16 @@ export async function overrideInstanceFields(
 }
 
 /**
- * Одна и та же перегрузка (по templateOpId + признаку сравнения) три
- * раза подряд — не разовая подмена, а новая норма. Флаг только
- * показывается в обзоре, шаблон не меняет (см. Циклы.md, задача 4,
- * п. 3.5). Общий механизм для 'замена' (совпадает название) и
- * 'перегрузка' (совпадают длительность/стоимость/усилие) — микроверсию
- * сюда специально не включаем: у неё свой ограничитель («три
- * микроверсии подряд — операция переоценена»), a peregruzka про разброс,
- * не про сопротивление (см. Операции.md#Микроверсия).
+ * Одна и та же перегрузка (по признаку сравнения) три раза подряд — не
+ * разовая подмена, а новая норма. Флаг только показывается в обзоре,
+ * шаблон не меняет (см. Циклы.md, задача 4, п. 3.5). Общий механизм для
+ * 'замена' (совпадает название) и 'перегрузка' (совпадают длительность/
+ * стоимость/усилие) — микроверсию сюда специально не включаем: у неё
+ * свой ограничитель («три микроверсии подряд — операция переоценена»),
+ * a peregruzka про разброс, не про сопротивление (см. Операции.md#Микроверсия).
+ * Каждый экземпляр цикла содержит ровно одну операцию (задача 9.5) —
+ * найти операцию соседнего экземпляра однозначно, без сопоставления по
+ * шаблону.
  */
 async function checkOverrideStreak(
   instance: CycleInstance,
@@ -686,8 +659,6 @@ async function checkOverrideStreak(
   overrideKind: OperationOverride,
   matches: (op: Operation) => boolean,
 ): Promise<void> {
-  if (!currentOp.templateOpId) return
-
   const siblings = (await db.cycleInstances.where('cycleId').equals(instance.cycleId).toArray())
     .filter((i) => i.onDate <= instance.onDate)
     .sort((a, b) => b.onDate.localeCompare(a.onDate))
@@ -697,11 +668,7 @@ async function checkOverrideStreak(
     const candidate =
       inst.id === instance.id
         ? currentOp
-        : await db.operations
-            .where('cycleDayId')
-            .equals(inst.id)
-            .filter((o) => o.templateOpId === currentOp.templateOpId)
-            .first()
+        : await db.operations.where('cycleDayId').equals(inst.id).first()
     if (candidate && candidate.overrideKind === overrideKind && matches(candidate)) {
       streak++
     } else {
@@ -771,25 +738,9 @@ export async function updateCycle(id: string, changes: Partial<Omit<Cycle, 'id'>
   await syncCycleInstanceToday(id)
 }
 
-/** Удаляет цикл вместе с шаблонными операциями. Экземпляры и их операции — история, не трогаются. */
+/** Удаляет цикл. Экземпляры и их операции — история, не трогаются. */
 export async function deleteCycle(id: string): Promise<void> {
-  await db.transaction('rw', db.cycles, db.cycleOps, async () => {
-    await db.cycleOps.where('cycleId').equals(id).delete()
-    await db.cycles.delete(id)
-  })
-}
-
-export async function updateCycleOp(id: string, changes: Partial<Omit<CycleOp, 'id'>>): Promise<void> {
-  const existing = await db.cycleOps.get(id)
-  if (!existing) throw new Error(`Операция шаблона ${id} не найдена`)
-  await db.cycleOps.update(id, changes)
-  await syncCycleInstanceToday(existing.cycleId)
-}
-
-export async function deleteCycleOp(id: string): Promise<void> {
-  const existing = await db.cycleOps.get(id)
-  await db.cycleOps.delete(id)
-  if (existing) await syncCycleInstanceToday(existing.cycleId)
+  await db.cycles.delete(id)
 }
 
 /* ────────────────────────────────────────────────────────────

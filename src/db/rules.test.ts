@@ -16,7 +16,6 @@ import {
   updateOperation,
   getOperation,
   createCycle,
-  createCycleOp,
   ensureInstances,
   overrideInstanceOp,
 } from './repo'
@@ -28,7 +27,6 @@ beforeEach(async () => {
     db.operations.clear(),
     db.days.clear(),
     db.cycles.clear(),
-    db.cycleOps.clear(),
     db.cycleInstances.clear(),
   ])
 })
@@ -164,7 +162,6 @@ describe('бюджет дня', () => {
       microVersion: null,
       afterId: null,
       notBeforeMin: null,
-      templateOpId: null,
       overrideKind: 'нет',
       instanceNote: null,
       energyTypeOverride: null,
@@ -193,7 +190,6 @@ describe('бюджет дня', () => {
       microVersion: null,
       afterId: null,
       notBeforeMin: null,
-      templateOpId: null,
       overrideKind: 'нет',
       instanceNote: null,
       energyTypeOverride: null,
@@ -223,9 +219,9 @@ describe('бюджет дня', () => {
 })
 
 /* ────────────────────────────────────────────────────────────
-   Циклы: шаблон (Cycle + CycleOp) отдельно от экземпляра дня
-   (CycleInstance). Реализовано в repo.ts: ensureInstances,
-   overrideInstanceOp (см. также подробное покрытие в cycles.test.ts).
+   Циклы: шаблон (Cycle) отдельно от экземпляра дня (CycleInstance).
+   Реализовано в repo.ts: ensureInstances, overrideInstanceOp (см. также
+   подробное покрытие в cycles.test.ts).
    ──────────────────────────────────────────────────────────── */
 
 describe('циклы: шаблон и экземпляр дня', () => {
@@ -236,7 +232,7 @@ describe('циклы: шаблон и экземпляр дня', () => {
       directiveId: 1,
       zoneId: 'zone-test',
       code: 'т',
-      title: 'Тестовый цикл',
+      title: 'Стретчинг',
       periodicity: { kind: 'без_ограничения' },
       window: null,
       dependsOnCycleId: null,
@@ -245,18 +241,10 @@ describe('циклы: шаблон и экземпляр дня', () => {
       paused: false,
       collapseOnToday: false,
       profiles: [],
-    })
-    const templateOpId = await createCycleOp({
-      cycleId,
-      code: 'тA',
-      title: 'Стретчинг',
+      durationMin: null,
       energyCost: 1,
       effort: false,
       microVersion: null,
-      durationMin: null,
-      idx: 0,
-      window: null,
-      placeId: null,
     })
 
     const [instance] = await ensureInstances('2026-05-01')
@@ -265,7 +253,7 @@ describe('циклы: шаблон и экземпляр дня', () => {
     await overrideInstanceOp(instance.id, op.id, 'замена', 'Китайская гимнастика')
 
     expect((await getOperation(op.id))?.title).toBe('Китайская гимнастика')
-    expect((await db.cycleOps.get(templateOpId))?.title).toBe('Стретчинг')
+    expect((await db.cycles.get(cycleId))?.title).toBe('Стретчинг')
   })
 })
 
@@ -295,7 +283,6 @@ describe('операция принадлежит ровно одному вла
         microVersion: null,
         afterId: null,
         notBeforeMin: null,
-        templateOpId: null,
         overrideKind: 'нет',
       instanceNote: null,
       energyTypeOverride: null,
@@ -331,7 +318,6 @@ describe('операция принадлежит ровно одному вла
         microVersion: null,
         afterId: null,
         notBeforeMin: null,
-        templateOpId: null,
         overrideKind: 'нет',
       instanceNote: null,
       energyTypeOverride: null,
@@ -364,7 +350,6 @@ describe('операция принадлежит ровно одному вла
       microVersion: null,
       afterId: null,
       notBeforeMin: null,
-      templateOpId: null,
       overrideKind: 'нет',
       instanceNote: null,
       energyTypeOverride: null,
@@ -400,7 +385,6 @@ describe('операция принадлежит ровно одному вла
         microVersion: null,
         afterId: null,
         notBeforeMin: null,
-        templateOpId: null,
         overrideKind: 'нет',
         instanceNote: null,
         energyTypeOverride: null,
@@ -435,7 +419,6 @@ describe('операция принадлежит ровно одному вла
       microVersion: null,
       afterId: null,
       notBeforeMin: null,
-      templateOpId: null,
       overrideKind: 'нет',
       instanceNote: null,
       energyTypeOverride: null,
@@ -484,7 +467,6 @@ describe('прецизионная операция не может стоить
         microVersion: null,
         afterId: null,
         notBeforeMin: null,
-        templateOpId: null,
         overrideKind: 'нет',
         instanceNote: null,
         energyTypeOverride: null,
@@ -519,7 +501,6 @@ describe('прецизионная операция не может стоить
       microVersion: null,
       afterId: null,
       notBeforeMin: null,
-      templateOpId: null,
       overrideKind: 'нет',
       instanceNote: null,
       energyTypeOverride: null,

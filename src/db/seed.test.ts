@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from './schema'
 import type { DirectiveKind } from './schema'
-import { DIRECTIVES, FUNDS, PLACES, ZONES, CYCLES, CYCLE_OPS, seed } from './seed'
+import { DIRECTIVES, FUNDS, PLACES, ZONES, CYCLES, seed } from './seed'
 import { placeFactorBonus } from './computed'
 
 beforeEach(async () => {
@@ -11,7 +11,6 @@ beforeEach(async () => {
     db.places.clear(),
     db.zones.clear(),
     db.cycles.clear(),
-    db.cycleOps.clear(),
   ])
 })
 
@@ -89,20 +88,26 @@ describe('seed', () => {
 /**
  * Наём и дорога — задача 6, часть 5, дорога переработана задачей 9,
  * правка «Перед началом» п. 1 (Циклы.md#РАБОТА_ПО_НАЙМУ_—_ЦИКЛ): наём
- * входит циклом, а не целью и не директивой. Два цикла найма (дом/офис
- * отличаются местом), дорога — тоже два отдельных цикла («в офис» и
- * «домой»), не один с двумя операциями.
+ * входит циклом, а не целью и не директивой. Задача 9.5 сняла CycleOp —
+ * наём режется границами окон на отдельные циклы (утро/день/вечер),
+ * не операции внутри одного цикла (см. Циклы.md#ЦИКЛ_—_ЭТО_ОДНО_ДЕЛО_С_
+ * РИТМОМ): дом — два цикла, офис — три. Дорога — два отдельных цикла
+ * («в офис» и «домой»), как и была.
  */
 describe('сид: наём и дорога', () => {
-  it('два цикла найма привязаны к своим профилям и не пересекаются', () => {
-    const home = CYCLES.find((c) => c.id === 'cycle-work-home')
-    const office = CYCLES.find((c) => c.id === 'cycle-work-office')
-    expect(home?.profiles).toEqual(['буднидома'])
-    expect(office?.profiles).toEqual(['будниофис'])
-    expect(office?.placeId).toBe('офис')
+  it('наём из дома — два цикла своего профиля, наём в офисе — три, места не пересекаются', () => {
+    const home = CYCLES.filter((c) => c.id.startsWith('cycle-work-home-'))
+    const office = CYCLES.filter((c) => c.id.startsWith('cycle-work-office-'))
+    expect(home).toHaveLength(2)
+    expect(office).toHaveLength(3)
+    for (const c of home) expect(c.profiles).toEqual(['буднидома'])
+    for (const c of office) {
+      expect(c.profiles).toEqual(['будниофис'])
+      expect(c.placeId).toBe('офис')
+    }
   })
 
-  it('дорога — два цикла, не один с двумя операциями', () => {
+  it('дорога — два цикла, «в офис» и «домой»', () => {
     expect(CYCLES.some((c) => c.id === 'cycle-commute')).toBe(false)
 
     const toOffice = CYCLES.find((c) => c.id === 'cycle-commute-office')
@@ -115,11 +120,6 @@ describe('сид: наём и дорога', () => {
     expect(toHome?.window).toBe('вечер')
     expect(toOffice?.placeId).toBe('метро')
     expect(toHome?.placeId).toBe('метро')
-
-    const officeOps = CYCLE_OPS.filter((op) => op.cycleId === 'cycle-commute-office')
-    const homeOps = CYCLE_OPS.filter((op) => op.cycleId === 'cycle-commute-home')
-    expect(officeOps).toHaveLength(1)
-    expect(homeOps).toHaveLength(1)
   })
 
   it('метро — место с сенсорной перегрузкой', () => {

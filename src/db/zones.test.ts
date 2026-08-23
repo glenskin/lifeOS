@@ -17,7 +17,6 @@ beforeEach(async () => {
   await Promise.all([
     db.zones.clear(),
     db.cycles.clear(),
-    db.cycleOps.clear(),
     db.cycleInstances.clear(),
     db.operations.clear(),
     db.days.clear(),
@@ -53,6 +52,10 @@ function cycleInput(zoneId: string, overrides: Partial<Omit<Cycle, 'id'>> = {}):
     paused: false,
     collapseOnToday: false,
     profiles: [],
+    durationMin: null,
+    energyCost: 0,
+    effort: false,
+    microVersion: null,
     ...overrides,
   }
 }
@@ -132,7 +135,6 @@ describe('разовая операция — владелец «зона» ве
       microVersion: null,
       afterId: null,
       notBeforeMin: null,
-      templateOpId: null,
       overrideKind: 'нет',
       instanceNote: null,
       energyTypeOverride: null,

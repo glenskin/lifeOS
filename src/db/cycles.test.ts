@@ -1,21 +1,21 @@
 /**
  * Экземпляры циклов и бюджет по типам (docs/vault/Циклы.md,
  * docs/vault/Энергия.md, docs/vault/Состояние.md, docs/vault/Режим_дня.md;
- * задача 1). Шаблон (Cycle + CycleOp) отдельно от экземпляра дня
+ * задача 1, задача 9.5). Шаблон (Cycle) отдельно от экземпляра дня
  * (CycleInstance) — операции экземпляра лежат в общей таблице
  * operations с cycleDayId = id экземпляра (см. CLAUDE.md: «операция
  * принадлежит ровно одному владельцу... не разделять на три таблицы»).
+ * У цикла ровно одна операция (задача 9.5) — экземпляр всегда порождает
+ * ровно одну операцию, без списка.
  */
 
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db, LIMITS } from './schema'
-import type { Cycle, CycleOp, Day } from './schema'
+import type { Cycle, Day } from './schema'
 import { WINDOWS } from './seed'
 import {
   createCycle,
-  createCycleOp,
   updateCycle,
-  updateCycleOp,
   ensureInstances,
   overrideInstanceOp,
   overrideInstanceFields,
@@ -30,7 +30,6 @@ beforeEach(async () => {
   await Promise.all([
     db.zones.clear(),
     db.cycles.clear(),
-    db.cycleOps.clear(),
     db.cycleInstances.clear(),
     db.operations.clear(),
     db.days.clear(),
@@ -63,56 +62,36 @@ function cycleInput(overrides: Partial<Cycle> = {}): Omit<Cycle, 'id'> {
     paused: false,
     collapseOnToday: false,
     profiles: [],
-    ...overrides,
-  }
-}
-
-function cycleOpInput(cycleId: string, overrides: Partial<Omit<CycleOp, 'id' | 'cycleId'>> = {}) {
-  return {
-    cycleId,
-    code: 'тA',
-    title: 'Операция шаблона',
-    energyCost: 1 as const,
+    durationMin: null,
+    energyCost: 1,
     effort: false,
     microVersion: null,
-    durationMin: null,
-    idx: 0,
-    window: null,
-    placeId: null,
     ...overrides,
   }
 }
 
 describe('ensureInstances — генерация экземпляра из периодичности', () => {
   it('экземпляр наследует состав шаблона', async () => {
-    const cycleId = await createCycle(cycleInput({ window: 'утро', placeId: 'дом' }))
-    const opAId = await createCycleOp(cycleOpInput(cycleId, { code: 'тA', title: 'Разминка', energyCost: 1, idx: 0 }))
-    const opBId = await createCycleOp(
-      cycleOpInput(cycleId, { code: 'тB', title: 'Основной блок', energyCost: 2, effort: true, idx: 1 }),
+    const cycleId = await createCycle(
+      cycleInput({ window: 'утро', placeId: 'дом', title: 'Основной блок', energyCost: 2, effort: true }),
     )
 
     const [instance] = await ensureInstances('2026-08-12')
     expect(instance.cycleId).toBe(cycleId)
     expect(instance.status).toBe('запланирован')
 
-    const ops = await db.operations.where('cycleDayId').equals(instance.id).sortBy('code')
-    expect(ops).toHaveLength(2)
-    expect(ops[0].templateOpId).toBe(opAId)
-    expect(ops[0].title).toBe('Разминка')
-    expect(ops[0].energyCost).toBe(1)
-    expect(ops[0].effort).toBe(false)
-    expect(ops[1].templateOpId).toBe(opBId)
-    expect(ops[1].title).toBe('Основной блок')
-    expect(ops[1].energyCost).toBe(2)
-    expect(ops[1].effort).toBe(true)
-    expect(ops[1].window).toBe('утро')
-    expect(ops[1].plannedFor).toBe('2026-08-12')
-    expect(ops[1].overrideKind).toBe('нет')
+    const ops = await db.operations.where('cycleDayId').equals(instance.id).toArray()
+    expect(ops).toHaveLength(1)
+    expect(ops[0].title).toBe('Основной блок')
+    expect(ops[0].energyCost).toBe(2)
+    expect(ops[0].effort).toBe(true)
+    expect(ops[0].window).toBe('утро')
+    expect(ops[0].plannedFor).toBe('2026-08-12')
+    expect(ops[0].overrideKind).toBe('нет')
   })
 
   it('повторный вызов на ту же дату не плодит дублей и не затирает перегрузки', async () => {
-    const cycleId = await createCycle(cycleInput())
-    await createCycleOp(cycleOpInput(cycleId))
+    await createCycle(cycleInput())
 
     const [first] = await ensureInstances('2026-08-12')
     const [op] = await db.operations.where('cycleDayId').equals(first.id).toArray()
@@ -138,8 +117,7 @@ describe('ensureInstances — генерация экземпляра из пе�
   it('дни_недели: экземпляр создаётся только на совпадающий день', async () => {
     // 2026-08-12 — среда (3), 2026-08-13 — четверг (4); 0=вс…6=сб,
     // весь расчёт — целые числа из строки даты, без Date (см. п. 0.1).
-    const cycleId = await createCycle(cycleInput({ periodicity: { kind: 'дни_недели', days: [3] } }))
-    await createCycleOp(cycleOpInput(cycleId))
+    await createCycle(cycleInput({ periodicity: { kind: 'дни_недели', days: [3] } }))
 
     const wednesday = await ensureInstances('2026-08-12')
     expect(wednesday).toHaveLength(1)
@@ -149,8 +127,7 @@ describe('ensureInstances — генерация экземпляра из пе�
   })
 
   it('по_случаю: не порождается по расписанию вовсе', async () => {
-    const cycleId = await createCycle(cycleInput({ periodicity: { kind: 'по_случаю' } }))
-    await createCycleOp(cycleOpInput(cycleId))
+    await createCycle(cycleInput({ periodicity: { kind: 'по_случаю' } }))
 
     const result = await ensureInstances('2026-08-12')
     expect(result).toHaveLength(0)
@@ -159,16 +136,14 @@ describe('ensureInstances — генерация экземпляра из пе�
 
 describe('interval — периодичность от факта, не от календаря (задача 3, часть 2)', () => {
   it('выполнений ещё не было — цикл доступен сразу', async () => {
-    const cycleId = await createCycle(cycleInput({ periodicity: { kind: 'interval', minDays: 5 } }))
-    await createCycleOp(cycleOpInput(cycleId))
+    await createCycle(cycleInput({ periodicity: { kind: 'interval', minDays: 5 } }))
 
     const result = await ensureInstances('2026-08-12')
     expect(result).toHaveLength(1)
   })
 
   it('выполнение сдвигает следующую доступность на minDays', async () => {
-    const cycleId = await createCycle(cycleInput({ periodicity: { kind: 'interval', minDays: 3 } }))
-    await createCycleOp(cycleOpInput(cycleId))
+    await createCycle(cycleInput({ periodicity: { kind: 'interval', minDays: 3 } }))
 
     const [instance] = await ensureInstances('2026-08-01')
     const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
@@ -184,7 +159,6 @@ describe('interval — периодичность от факта, не от к�
 
   it('пропуск не помечает цикл просроченным — отсчёт по-прежнему идёт от последнего выполнения', async () => {
     const cycleId = await createCycle(cycleInput({ periodicity: { kind: 'interval', minDays: 3 } }))
-    await createCycleOp(cycleOpInput(cycleId))
 
     const [first] = await ensureInstances('2026-08-01')
     const [firstOp] = await db.operations.where('cycleDayId').equals(first.id).toArray()
@@ -205,8 +179,7 @@ describe('interval — периодичность от факта, не от к�
 
 describe('overrideInstanceOp — разовая замена меняет экземпляр, не шаблон', () => {
   it('замена операции в цикле меняет экземпляр дня, но не шаблон', async () => {
-    const cycleId = await createCycle(cycleInput())
-    const templateOpId = await createCycleOp(cycleOpInput(cycleId, { title: 'Стретчинг' }))
+    const cycleId = await createCycle(cycleInput({ title: 'Стретчинг' }))
 
     const [instance] = await ensureInstances('2026-08-12')
     const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
@@ -217,13 +190,12 @@ describe('overrideInstanceOp — разовая замена меняет экз
     expect(updatedOp?.title).toBe('Китайская гимнастика')
     expect(updatedOp?.overrideKind).toBe('замена')
 
-    const template = await db.cycleOps.get(templateOpId)
+    const template = await db.cycles.get(cycleId)
     expect(template?.title).toBe('Стретчинг')
   })
 
   it('override «пропуск» помечает операцию пропущенной и не занимает бюджет', async () => {
-    const cycleId = await createCycle(cycleInput({ window: 'утро' }))
-    await createCycleOp(cycleOpInput(cycleId, { energyCost: 2 }))
+    await createCycle(cycleInput({ window: 'утро', energyCost: 2 }))
 
     const day: Day = {
       onDate: '2026-08-12',
@@ -254,8 +226,7 @@ describe('overrideInstanceOp — разовая замена меняет экз
   })
 
   it('три одинаковые замены подряд ставят флаг, шаблон остаётся прежним', async () => {
-    const cycleId = await createCycle(cycleInput())
-    const templateOpId = await createCycleOp(cycleOpInput(cycleId, { title: 'Стретчинг' }))
+    const cycleId = await createCycle(cycleInput({ title: 'Стретчинг' }))
 
     const dates = ['2026-08-12', '2026-08-13', '2026-08-14']
     const flags: boolean[] = []
@@ -269,13 +240,12 @@ describe('overrideInstanceOp — разовая замена меняет экз
 
     expect(flags).toEqual([false, false, true])
 
-    const template = await db.cycleOps.get(templateOpId)
+    const template = await db.cycles.get(cycleId)
     expect(template?.title).toBe('Стретчинг')
   })
 
   it('разные замены подряд не копят счётчик', async () => {
-    const cycleId = await createCycle(cycleInput())
-    await createCycleOp(cycleOpInput(cycleId, { title: 'Стретчинг' }))
+    await createCycle(cycleInput({ title: 'Стретчинг' }))
 
     const titles = ['Замена А', 'Замена Б', 'Замена А']
     const dates = ['2026-08-12', '2026-08-13', '2026-08-14']
@@ -333,8 +303,7 @@ describe('бюджет: циклы вычитаются первыми, tracked 
   // пулы энергии, но обязан занимать окно — иначе свободное время
   // завышается.
   it('цикл со стоимостью 0 не меняет ни один пул энергии, но уменьшает свободную вместимость своего окна', async () => {
-    const cycleId = await createCycle(cycleInput({ tracked: false, window: 'утро' }))
-    await createCycleOp(cycleOpInput(cycleId, { energyCost: 0, durationMin: 25 }))
+    await createCycle(cycleInput({ tracked: false, window: 'утро', energyCost: 0, durationMin: 25 }))
 
     const [instance] = await ensureInstances('2026-08-12')
     const budget = await computeDayBudget('2026-08-12')
@@ -351,8 +320,7 @@ describe('бюджет: циклы вычитаются первыми, tracked 
   })
 
   it('цикл занимает пул и окно вне зависимости от tracked; циклы вычитаются раньше целей', async () => {
-    const cycleId = await createCycle(cycleInput({ tracked: false, window: 'утро' }))
-    await createCycleOp(cycleOpInput(cycleId, { energyCost: 2, effort: true }))
+    await createCycle(cycleInput({ tracked: false, window: 'утро', energyCost: 2, effort: true }))
     await ensureInstances('2026-08-12')
 
     const budget = await computeDayBudget('2026-08-12')
@@ -446,8 +414,7 @@ describe('describeBudgetOverflow — переполнение видно, а н�
     }
     await db.days.put(day)
 
-    const cycleId = await createCycle(cycleInput({ window: 'вечер' }))
-    await createCycleOp(cycleOpInput(cycleId, { energyCost: 2, effort: true }))
+    await createCycle(cycleInput({ window: 'вечер', energyCost: 2, effort: true }))
     await ensureInstances('2026-08-12')
 
     const budget = await computeDayBudget('2026-08-12')
@@ -469,10 +436,9 @@ describe('describeBudgetOverflow — переполнение видно, а н�
 
 describe('отказ называет виновника', () => {
   it('отказ называет тип, занявший его цикл, и остатки по другим типам', async () => {
-    const cycleId = await createCycle(
-      cycleInput({ title: 'Фитнес', tracked: true, window: 'утро' }),
+    await createCycle(
+      cycleInput({ title: 'Фитнес', tracked: true, window: 'утро', energyCost: 2, effort: true }),
     )
-    await createCycleOp(cycleOpInput(cycleId, { energyCost: 2, effort: true }))
     await ensureInstances('2026-08-12')
 
     const result = await checkPlanCapacity(
@@ -517,9 +483,8 @@ describe('проверка на сиде (задача 1, «Данные для 
 
 describe('overrideInstanceFields — перегрузка длительности/стоимости/усилия/заметки (задача 4, часть 3)', () => {
   it('меняет экземпляр, не шаблон — то же защитное правило, что у замены операции (п. 3.2)', async () => {
-    const cycleId = await createCycle(cycleInput())
-    const templateOpId = await createCycleOp(
-      cycleOpInput(cycleId, { title: 'Готовка', durationMin: 40, energyCost: 0, effort: false }),
+    const cycleId = await createCycle(
+      cycleInput({ title: 'Готовка', durationMin: 40, energyCost: 0, effort: false }),
     )
 
     const [instance] = await ensureInstances('2026-08-12')
@@ -540,7 +505,7 @@ describe('overrideInstanceFields — перегрузка длительност
     expect(updated?.overrideKind).toBe('перегрузка')
     expect(updated?.title).toBe('Готовка') // название не меняется, только цифры и заметка
 
-    const template = await db.cycleOps.get(templateOpId)
+    const template = await db.cycles.get(cycleId)
     expect(template?.title).toBe('Готовка')
     expect(template?.durationMin).toBe(40)
     expect(template?.energyCost).toBe(0)
@@ -548,8 +513,7 @@ describe('overrideInstanceFields — перегрузка длительност
   })
 
   it('«вернуть как в шаблоне» откатывает перегрузку целиком (п. 3.3)', async () => {
-    const cycleId = await createCycle(cycleInput())
-    await createCycleOp(cycleOpInput(cycleId, { title: 'Готовка', durationMin: 40, energyCost: 0, effort: false }))
+    await createCycle(cycleInput({ title: 'Готовка', durationMin: 40, energyCost: 0, effort: false }))
 
     const [instance] = await ensureInstances('2026-08-12')
     const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
@@ -571,9 +535,8 @@ describe('overrideInstanceFields — перегрузка длительност
   })
 
   it('три одинаковые перегрузки подряд ставят флаг, шаблон остаётся прежним (п. 3.5)', async () => {
-    const cycleId = await createCycle(cycleInput())
-    const templateOpId = await createCycleOp(
-      cycleOpInput(cycleId, { title: 'Готовка', durationMin: 40, energyCost: 0, effort: false }),
+    const cycleId = await createCycle(
+      cycleInput({ title: 'Готовка', durationMin: 40, energyCost: 0, effort: false }),
     )
 
     const dates = ['2026-08-12', '2026-08-13', '2026-08-14']
@@ -588,14 +551,13 @@ describe('overrideInstanceFields — перегрузка длительност
 
     expect(flags).toEqual([false, false, true])
 
-    const template = await db.cycleOps.get(templateOpId)
+    const template = await db.cycles.get(cycleId)
     expect(template?.durationMin).toBe(40)
     expect(template?.energyCost).toBe(0)
   })
 
   it('разные перегрузки подряд не копят счётчик', async () => {
-    const cycleId = await createCycle(cycleInput())
-    await createCycleOp(cycleOpInput(cycleId, { title: 'Готовка', durationMin: 40, energyCost: 0 }))
+    await createCycle(cycleInput({ title: 'Готовка', durationMin: 40, energyCost: 0 }))
 
     const durations = [90, 60, 90]
     const dates = ['2026-08-12', '2026-08-13', '2026-08-14']
@@ -619,8 +581,7 @@ describe('overrideInstanceFields — перегрузка длительност
 
 describe('синхронизация экземпляра на сегодня при создании/правке цикла', () => {
   it('создание ежедневного цикла немедленно даёт экземпляр на сегодня без явного ensureInstances', async () => {
-    const cycleId = await createCycle(cycleInput())
-    await createCycleOp(cycleOpInput(cycleId, { title: 'Разминка' }))
+    const cycleId = await createCycle(cycleInput({ title: 'Разминка' }))
 
     const instance = await db.cycleInstances.get(`${cycleId}:${localToday()}`)
     expect(instance).toBeDefined()
@@ -629,43 +590,27 @@ describe('синхронизация экземпляра на сегодня п
     expect(ops[0].title).toBe('Разминка')
   })
 
-  it('операция, добавленная после того как экземпляр на сегодня уже создан, попадает в этот экземпляр', async () => {
-    const cycleId = await createCycle(cycleInput())
-    // На этом шаге у цикла ещё нет операций — экземпляр создаётся пустым.
+  it('правка цикла, уже имеющего экземпляр на сегодня, не плодит вторую операцию', async () => {
+    const cycleId = await createCycle(cycleInput({ title: 'Стретчинг' }))
     const instanceId = `${cycleId}:${localToday()}`
-    expect(await db.operations.where('cycleDayId').equals(instanceId).count()).toBe(0)
+    expect(await db.operations.where('cycleDayId').equals(instanceId).count()).toBe(1)
 
-    await createCycleOp(cycleOpInput(cycleId, { title: 'Стретчинг' }))
+    await updateCycle(cycleId, { durationMin: 15 })
 
     const ops = await db.operations.where('cycleDayId').equals(instanceId).toArray()
     expect(ops).toHaveLength(1)
-    expect(ops[0].title).toBe('Стретчинг')
   })
 
-  it('ensureInstances чинит уже существующий пустой экземпляр — тот самый баг, найденный вживую', async () => {
-    // Воспроизводит ровно то, что нашлось в реальном браузере: цикл
-    // создан, операция шаблона добавлена мимо repo.ts (напрямую в базу —
-    // так вела себя старая версия до этой задачи), экземпляр на сегодня
-    // уже существует и пуст. ensureInstances (вызывается на каждом заходе
-    // на «Сегодня») обязана докинуть операцию, а не оставить дыру навсегда.
-    const cycleId = await createCycle(cycleInput())
+  it('ensureInstances чинит уже существующий экземпляр без операции — тот самый баг, найденный вживую', async () => {
+    // Воспроизводит ровно то, что нашлось в реальном браузере: экземпляр
+    // на сегодня уже создан (например, вручную, мимо repo.ts), но
+    // операция для него ещё не материализовалась. ensureInstances
+    // (вызывается на каждом заходе на «Сегодня») обязана докинуть
+    // операцию, а не оставить дыру навсегда.
+    const cycleId = await createCycle(cycleInput({ title: 'Duolingo', durationMin: 15, energyCost: 1 }))
     const instanceId = `${cycleId}:${localToday()}`
+    await db.operations.where('cycleDayId').equals(instanceId).delete()
     expect(await db.operations.where('cycleDayId').equals(instanceId).count()).toBe(0)
-
-    const templateOpId = crypto.randomUUID()
-    await db.cycleOps.add({
-      id: templateOpId,
-      cycleId,
-      code: 'тA',
-      title: 'Duolingo',
-      energyCost: 1,
-      effort: false,
-      microVersion: null,
-      durationMin: 15,
-      idx: 0,
-      window: null,
-      placeId: null,
-    })
 
     await ensureInstances(localToday())
 
@@ -675,11 +620,10 @@ describe('синхронизация экземпляра на сегодня п
   })
 
   it('уже материализованная операция экземпляра не переписывается правкой шаблона', async () => {
-    const cycleId = await createCycle(cycleInput())
-    const opId = await createCycleOp(cycleOpInput(cycleId, { title: 'Стретчинг' }))
+    const cycleId = await createCycle(cycleInput({ title: 'Стретчинг' }))
     const instanceId = `${cycleId}:${localToday()}`
 
-    await updateCycleOp(opId, { title: 'Китайская гимнастика' })
+    await updateCycle(cycleId, { title: 'Китайская гимнастика' })
 
     const [op] = await db.operations.where('cycleDayId').equals(instanceId).toArray()
     expect(op.title).toBe('Стретчинг')
@@ -699,7 +643,6 @@ describe('синхронизация экземпляра на сегодня п
     })
 
     const cycleId = await createCycle(cycleInput({ profiles: ['будниофис'] }))
-    await createCycleOp(cycleOpInput(cycleId))
 
     expect(await db.cycleInstances.get(`${cycleId}:${localToday()}`)).toBeUndefined()
   })
@@ -718,48 +661,7 @@ describe('синхронизация экземпляра на сегодня п
     })
 
     const cycleId = await createCycle(cycleInput({ profiles: [] }))
-    await createCycleOp(cycleOpInput(cycleId))
 
     expect(await db.cycleInstances.get(`${cycleId}:${localToday()}`)).toBeDefined()
-  })
-})
-
-/* ────────────────────────────────────────────────────────────
-   CycleOp.window — задача 6, часть 5.1: окно операции шаблона
-   побеждает над окном цикла; пусто — наследует окно цикла.
-   ──────────────────────────────────────────────────────────── */
-
-describe('CycleOp.window — окно операции против окна цикла', () => {
-  it('операция с собственным окном попадает в него, а не в окно цикла', async () => {
-    const cycleId = await createCycle(cycleInput({ window: 'вечер' }))
-    await createCycleOp(cycleOpInput(cycleId, { code: 'тA', window: 'утро' }))
-
-    const [instance] = await ensureInstances('2026-09-01')
-    const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
-    expect(op.window).toBe('утро')
-  })
-
-  it('операция без собственного окна наследует окно цикла', async () => {
-    const cycleId = await createCycle(cycleInput({ window: 'вечер' }))
-    await createCycleOp(cycleOpInput(cycleId, { code: 'тB', window: null }))
-
-    const [instance] = await ensureInstances('2026-09-02')
-    const [op] = await db.operations.where('cycleDayId').equals(instance.id).toArray()
-    expect(op.window).toBe('вечер')
-  })
-
-  it('изменение окна цикла не задевает операции, у которых окно задано явно', async () => {
-    const cycleId = await createCycle(cycleInput({ window: 'вечер' }))
-    await createCycleOp(cycleOpInput(cycleId, { code: 'тA', window: 'утро' }))
-    await createCycleOp(cycleOpInput(cycleId, { code: 'тB', window: null }))
-
-    await updateCycle(cycleId, { window: 'ночь' })
-
-    const [instance] = await ensureInstances('2026-09-03')
-    const ops = await db.operations.where('cycleDayId').equals(instance.id).toArray()
-    const withOwnWindow = ops.find((o) => o.code === 'тA')
-    const inheriting = ops.find((o) => o.code === 'тB')
-    expect(withOwnWindow?.window).toBe('утро')
-    expect(inheriting?.window).toBe('ночь')
   })
 })

@@ -20,7 +20,7 @@
 import { describe, expect, it } from 'vitest'
 import Dexie from 'dexie'
 import { db } from './schema'
-import type { Cycle, CycleOp, Operation } from './schema'
+import type { Cycle, Operation } from './schema'
 
 describe('миграция v7 → v8', () => {
   it('заменяет окна четырьмя фиксированными, сносит profileWindows, обнуляет снятые коды окон, снимает physicalActivity, переименовывает периодичность', async () => {
@@ -193,10 +193,11 @@ describe('миграция v7 → v8', () => {
     expect(cycle.window).toBeNull()
     expect(cycle.periodicity).toEqual({ kind: 'без_ограничения' })
     expect(cycle).not.toHaveProperty('physicalActivity')
-
-    const op = (await db.cycleOps.get('op-legacy')) as CycleOp
-    expect(op.window).toBeNull()
-    expect(op.placeId).toBeNull()
+    // CycleOp снята целиком миграцией v10 (задача 9.5): у 'cycle-legacy'
+    // был ровно один CycleOp ('op-legacy') — его поля переносятся сюда.
+    expect(cycle.energyCost).toBe(1)
+    expect(cycle.effort).toBe(false)
+    expect(cycle.durationMin).toBeNull()
 
     const goalOp = (await db.operations.get('op-goal-legacy')) as Operation
     expect(goalOp.window).toBe('утро')

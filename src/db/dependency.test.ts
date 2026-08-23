@@ -78,7 +78,6 @@ function operationInput(
     microVersion: null,
     afterId: null,
     notBeforeMin: null,
-    templateOpId: null,
     overrideKind: 'нет',
     instanceNote: null,
     energyTypeOverride: null,

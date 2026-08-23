@@ -17,9 +17,6 @@ import {
   createCycle,
   updateCycle,
   deleteCycle,
-  createCycleOp,
-  updateCycleOp,
-  deleteCycleOp,
   triggerOccasionInstance,
   ensureInstances,
 } from './repo'
@@ -30,7 +27,6 @@ beforeEach(async () => {
     db.windows.clear(),
     db.settings.clear(),
     db.cycles.clear(),
-    db.cycleOps.clear(),
     db.cycleInstances.clear(),
     db.operations.clear(),
     db.directives.clear(),
@@ -91,8 +87,8 @@ describe('переносимость — ввод пользователя, не
   })
 })
 
-describe('циклы: CRUD (задача 4, п. 1.4)', () => {
-  it('updateCycle меняет цикл, deleteCycle удаляет цикл с шаблонными операциями', async () => {
+describe('циклы: CRUD (задача 4, п. 1.4; поля бывшего CycleOp — задача 9.5)', () => {
+  it('updateCycle меняет цикл (включая поля бывшего CycleOp), deleteCycle удаляет цикл', async () => {
     const cycleId = await createCycle({
       directiveId: 1,
       zoneId: 'zone-test',
@@ -106,30 +102,19 @@ describe('циклы: CRUD (задача 4, п. 1.4)', () => {
       paused: false,
       collapseOnToday: false,
       profiles: [],
-    })
-    const opId = await createCycleOp({
-      cycleId,
-      code: 'тA',
-      title: 'Операция',
+      durationMin: null,
       energyCost: 0,
       effort: false,
       microVersion: null,
-      durationMin: null,
-      idx: 0,
-      window: null,
-      placeId: null,
     })
 
     await updateCycle(cycleId, { title: 'Переименован' })
     expect((await db.cycles.get(cycleId))?.title).toBe('Переименован')
 
-    await updateCycleOp(opId, { title: 'Другое название', durationMin: 15 })
-    const op = await db.cycleOps.get(opId)
-    expect(op?.title).toBe('Другое название')
-    expect(op?.durationMin).toBe(15)
-
-    await deleteCycleOp(opId)
-    expect(await db.cycleOps.get(opId)).toBeUndefined()
+    await updateCycle(cycleId, { durationMin: 15 })
+    const cycle = await db.cycles.get(cycleId)
+    expect(cycle?.title).toBe('Переименован')
+    expect(cycle?.durationMin).toBe(15)
 
     await deleteCycle(cycleId)
     expect(await db.cycles.get(cycleId)).toBeUndefined()
@@ -149,6 +134,10 @@ describe('циклы: CRUD (задача 4, п. 1.4)', () => {
       paused: false,
       collapseOnToday: false,
       profiles: [],
+      durationMin: null,
+      energyCost: 0,
+      effort: false,
+      microVersion: null,
     })
 
     // ensureInstances её не трогает — форма не порождается по расписанию.
@@ -176,6 +165,10 @@ describe('циклы: флаг свёртки «фоновое дело» (за�
       paused: false,
       collapseOnToday: false,
       profiles: [],
+      durationMin: null,
+      energyCost: 0,
+      effort: false,
+      microVersion: null,
     })
     await updateCycle(cycleId, { collapseOnToday: true })
     expect((await db.cycles.get(cycleId))?.collapseOnToday).toBe(true)

@@ -376,21 +376,15 @@ export interface ProfileWindowComposition {
 export async function computeProfileComposition(profile: DayProfile): Promise<ProfileWindowComposition[]> {
   const windows = (await db.windows.toArray()).sort((a, b) => toMinutes(a.start) - toMinutes(b.start))
   const cycles = (await db.cycles.toArray()).filter((c) => !c.paused)
-  const cycleOps = cycles.length
-    ? await db.cycleOps.where('cycleId').anyOf(cycles.map((c) => c.id)).toArray()
-    : []
-  const cycleById = new Map(cycles.map((c) => [c.id, c]))
 
   const byWindow = new Map<WindowCode, ProfileCompositionRow[]>()
-  for (const op of cycleOps) {
-    const cycle = cycleById.get(op.cycleId)
-    if (!cycle) continue
-    const windowCode = op.window ?? cycle.window
+  for (const cycle of cycles) {
+    const windowCode = cycle.window
     if (!windowCode) continue
     const row: ProfileCompositionRow = {
       cycleId: cycle.id,
-      title: op.title,
-      durationMin: op.durationMin,
+      title: cycle.title,
+      durationMin: cycle.durationMin,
       applies: cycle.profiles.length === 0 || cycle.profiles.includes(profile),
       profiles: cycle.profiles,
     }
