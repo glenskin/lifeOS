@@ -2,6 +2,7 @@ import { Routes, Route, Navigate, NavLink } from 'react-router'
 import { TodayPage } from './pages/TodayPage'
 import { GoalPage } from './pages/GoalPage'
 import { RhythmsPage } from './pages/RhythmsPage'
+import { FinancePage } from './pages/FinancePage'
 
 function App() {
   return (
@@ -17,6 +18,9 @@ function App() {
           <NavLink to="/rhythms" className={({ isActive }) => (isActive ? 'on' : '')}>
             Режим дня
           </NavLink>
+          <NavLink to="/finance" className={({ isActive }) => (isActive ? 'on' : '')}>
+            Финансы
+          </NavLink>
         </nav>
       </div>
       <Routes>
@@ -24,6 +28,7 @@ function App() {
         <Route path="/goal" element={<GoalPage />} />
         <Route path="/goal/:id" element={<GoalPage />} />
         <Route path="/rhythms" element={<RhythmsPage />} />
+        <Route path="/finance" element={<FinancePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </>

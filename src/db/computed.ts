@@ -20,6 +20,7 @@ import type {
   Procedure,
   Contact,
   WindowCode,
+  ResourceNeed,
 } from './schema'
 import { systemDateFor } from './date'
 
@@ -818,6 +819,166 @@ function increased(oldVal: number | null, newVal: number | null | undefined): bo
 
 function capitalize(s: string): string {
   return s[0].toUpperCase() + s.slice(1)
+}
+
+/* ────────────────────────────────────────────────────────────
+   Смета и обеспеченность инвентарём цели (задача «ресурсы цели», шаг 2,
+   см. Управление_ресурсами.md#Смета_цели). Агрегат снизу вверх по
+   ResourceNeed на чек-поинтах цели, не отдельно вводимая сумма.
+   ──────────────────────────────────────────────────────────── */
+
+export interface GoalEstimate {
+  /** Все «деньги» + вся аренда + quantity×amount у материалов с ценой. */
+  moneyTotal: number
+  /**
+   * Позиции инвентаря resolution=купить — цены на них в этой задаче нет
+   * (см. «Чего нет» в задаче): считаются в чек-листе, но не в сумме.
+   * Показывается рядом с суммой явно, а не тихо опускается.
+   */
+  unpricedToBuyCount: number
+}
+
+async function resourceNeedsByGoal(goalId: string): Promise<ResourceNeed[]> {
+  const cpIds = await db.checkpoints.where('goalId').equals(goalId).primaryKeys()
+  if (!cpIds.length) return []
+  return db.resourceNeeds.where('checkpointId').anyOf(cpIds).toArray()
+}
+
+type ResourceNeedContribution =
+  | { type: 'money'; amount: number }
+  | { type: 'unpriced-buy' }
+  | { type: 'none' }
+
+/**
+ * Единственное место, где потребность переводится в деньги (или явно не
+ * переводится) — и смета цели (computeGoalEstimate), и строки гроссбуха
+ * /finance (computeGoalLedgerRows) читают отсюда, вторая логика
+ * агрегации рядом не заводится (см. ЗАДАЧА_финансовый_прогноз_шаг2.md).
+ */
+function classifyResourceNeed(n: ResourceNeed): ResourceNeedContribution {
+  if (n.kind === 'деньги') return { type: 'money', amount: n.amount ?? 0 }
+  if (n.kind === 'материал') {
+    return n.amount !== null ? { type: 'money', amount: (n.quantity ?? 0) * n.amount } : { type: 'none' }
+  }
+  // инвентарь
+  if (n.inventoryResolution === 'аренда') return { type: 'money', amount: n.rentCost ?? 0 }
+  if (n.inventoryResolution === 'купить') return { type: 'unpriced-buy' }
+  return { type: 'none' } // уже_есть — не расход
+}
+
+export async function computeGoalEstimate(goalId: string): Promise<GoalEstimate> {
+  const needs = await resourceNeedsByGoal(goalId)
+  let moneyTotal = 0
+  let unpricedToBuyCount = 0
+
+  for (const n of needs) {
+    const c = classifyResourceNeed(n)
+    if (c.type === 'money') moneyTotal += c.amount
+    else if (c.type === 'unpriced-buy') unpricedToBuyCount++
+  }
+
+  return { moneyTotal, unpricedToBuyCount }
+}
+
+export interface GoalInventorySupply {
+  toBuy: number
+  rent: number
+  have: number
+}
+
+/** Счёт по трём резолюциям инвентаря на чек-поинтах цели — без вердикта, для строки «инвентарь». */
+export async function computeGoalInventorySupply(goalId: string): Promise<GoalInventorySupply> {
+  const needs = await resourceNeedsByGoal(goalId)
+  const inventory = needs.filter((n) => n.kind === 'инвентарь')
+  return {
+    toBuy: inventory.filter((n) => n.inventoryResolution === 'купить').length,
+    rent: inventory.filter((n) => n.inventoryResolution === 'аренда').length,
+    have: inventory.filter((n) => n.inventoryResolution === 'уже_есть').length,
+  }
+}
+
+/* ────────────────────────────────────────────────────────────
+   Ресурсы целей в гроссбухе /finance (задача «финансовый прогноз», шаг
+   2). Денежные потребности незавершённых чек-поинтов появляются как
+   ожидаемые β-пассивы — вычисляются на лету, не хранятся дублирующей
+   записью: правка ResourceNeed или отметка чек-поинта достигнутым сразу
+   меняет то, что видно в /finance (см. schema.ts#ControlDateEntry).
+   ──────────────────────────────────────────────────────────── */
+
+export interface GoalLedgerRow {
+  /** Синтетический, не первичный ключ таблицы — строка не хранится. */
+  id: string
+  label: string
+  amount: number
+  /** С чек-поинта (Checkpoint.plannedAt) — null, если план ещё не датирован. */
+  date: string | null
+  goalId: string
+  goalTitle: string
+  checkpointId: string
+  checkpointTitle: string
+}
+
+export interface GoalLedgerSummary {
+  rows: GoalLedgerRow[]
+  /** Инвентарь «купить» без цены — считается отдельно, не в rows (см. classifyResourceNeed). */
+  unpricedToBuyCount: number
+}
+
+function describeResourceNeedLabel(n: ResourceNeed): string {
+  if (n.kind === 'деньги') return n.label || 'взнос'
+  if (n.kind === 'материал') return n.label || 'материал'
+  return n.label || 'аренда' // инвентарь — сюда попадает только resolution=аренда, см. classifyResourceNeed
+}
+
+/** Только по незавершённым чек-поинтам (actualAt === null) — у достигнутого потребность уже реализована или отменилась. */
+export async function computeGoalLedgerRows(): Promise<GoalLedgerSummary> {
+  const openCheckpoints = await db.checkpoints.filter((cp) => cp.actualAt === null).toArray()
+  if (!openCheckpoints.length) return { rows: [], unpricedToBuyCount: 0 }
+
+  const cpById = new Map(openCheckpoints.map((cp) => [cp.id, cp]))
+  const goalIds = [...new Set(openCheckpoints.map((cp) => cp.goalId))]
+  const goals = await db.goals.where('id').anyOf(goalIds).toArray()
+  const goalById = new Map(goals.map((g) => [g.id, g]))
+  const needs = await db.resourceNeeds.where('checkpointId').anyOf([...cpById.keys()]).toArray()
+
+  const rows: GoalLedgerRow[] = []
+  let unpricedToBuyCount = 0
+
+  for (const n of needs) {
+    const cp = cpById.get(n.checkpointId)
+    if (!cp) continue
+    const c = classifyResourceNeed(n)
+    if (c.type === 'unpriced-buy') {
+      unpricedToBuyCount++
+      continue
+    }
+    if (c.type !== 'money') continue
+
+    const goal = goalById.get(cp.goalId)
+    rows.push({
+      id: `goal-need-${n.id}`,
+      label: `${describeResourceNeedLabel(n)} — ${cp.title}${goal ? ` (${goal.title})` : ''}`,
+      amount: c.amount,
+      date: cp.plannedAt,
+      goalId: cp.goalId,
+      goalTitle: goal?.title ?? '—',
+      checkpointId: cp.id,
+      checkpointTitle: cp.title,
+    })
+  }
+
+  return { rows, unpricedToBuyCount }
+}
+
+/**
+ * Баланс на стартовую дату месяца — тот же защитный фолбэк, что у
+ * getEnergyCarryOps: запись-синглтон засевается seed()'ом (250 000,
+ * реальный баланс Glen на 25.08.2026, не пример), это на случай, если
+ * её почему-то ещё нет.
+ */
+export async function getFinanceStartBalance(): Promise<number> {
+  const state = await db.financeState.get('singleton')
+  return state?.startBalance ?? 250000
 }
 
 /* ────────────────────────────────────────────────────────────

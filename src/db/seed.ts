@@ -4,7 +4,18 @@
  */
 
 import { db } from './schema'
-import type { Directive, Fund, Place, DayWindow, Settings, Zone, Cycle } from './schema'
+import type {
+  Directive,
+  Fund,
+  Place,
+  DayWindow,
+  Settings,
+  Zone,
+  Cycle,
+  InventoryItem,
+  ControlDateEntry,
+  FinanceState,
+} from './schema'
 
 /* ────────────────────────────────────────────────────────────
    Директивы. Порядок и типы — из Главная_цель.md и заметок
@@ -708,6 +719,99 @@ export const CYCLES: Cycle[] = [
   },
 ]
 
+/* ────────────────────────────────────────────────────────────
+   Инвентарь (задача «ресурсы цели», шаг 2). Шесть заглушечных позиций
+   из статического списка шага 1 (STUB_INVENTORY в GoalResources.tsx) —
+   становятся реальными записями, а не переизобретаются. Все — назначение
+   «базовый»: реального разбора по назначению эта задача не делает
+   (см. ЗАДАЧА_ресурсы_цели_шаг2.md, «Схема»).
+   ──────────────────────────────────────────────────────────── */
+
+export const INVENTORY_ITEMS: InventoryItem[] = [
+  { id: 'inv-laptop', name: 'Рабочий ноутбук', designation: 'базовый' },
+  { id: 'inv-suit', name: 'Костюм представительский', designation: 'базовый' },
+  { id: 'inv-sportswear', name: 'Спортивная форма', designation: 'базовый' },
+  { id: 'inv-language-materials', name: 'Учебные материалы по языку', designation: 'базовый' },
+  { id: 'inv-dress-shoes', name: 'Обувь деловая', designation: 'базовый' },
+  { id: 'inv-tools', name: 'Инструменты бытовые', designation: 'базовый' },
+]
+
+/* ────────────────────────────────────────────────────────────
+   Финансовый прогноз (задача «финансовый прогноз», шаг 2). Стартовый
+   баланс — реальное число, названное Glen 25.08.2026, не пример из
+   макета. Гроссбух — те же реальные цифры зарплаты и постоянных
+   платежей из чата 20.08.2026, что были заглушкой шага 1 (React-
+   состояние) и теперь становятся настоящими записями.
+   ──────────────────────────────────────────────────────────── */
+
+export const FINANCE_STATE: FinanceState = { id: 'singleton', startBalance: 250000 }
+
+/**
+ * Копия addDays/addMonths из pages/dateUtils.ts — тот файл принадлежит
+ * слою страниц, а не db (db/date.ts его не переиспользует по той же
+ * причине), заводить импорт через слой ради сида не стали (см.
+ * schema.ts#minutesBetweenRaw — тот же принцип).
+ */
+function addDaysRaw(dateStr: string, n: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const date = new Date(Date.UTC(y, m - 1, d))
+  date.setUTCDate(date.getUTCDate() + n)
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`
+}
+
+function addMonthsRaw(dateStr: string, n: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const date = new Date(Date.UTC(y, m - 1 + n, d))
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`
+}
+
+/**
+ * Реальные числа из чата 20.08.2026 — использовать напрямую, не
+ * переизобретать (см. ЗАДАЧА_финансовый_прогноз_шаг1.md, «Данные для
+ * заглушек»). Даты внутри месяца — догадка автора, Glen называл только
+ * суммы: зарплата на 5-е число, постоянные платежи — весь текущий
+ * месяц.
+ */
+export function financeSeedEntries(): ControlDateEntry[] {
+  const today = new Date()
+  const monthStart = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`
+  const monthEndExclusive = addMonthsRaw(monthStart, 1)
+
+  const passive = (label: string, amount: number): ControlDateEntry => ({
+    id: crypto.randomUUID(),
+    label,
+    kind: 'β-пассив',
+    occurrence: 'П',
+    date: null,
+    dateFrom: monthStart,
+    dateTo: monthEndExclusive,
+    amount,
+  })
+
+  return [
+    {
+      id: crypto.randomUUID(),
+      label: 'Зарплата',
+      kind: 'доход',
+      occurrence: 'Е',
+      date: addDaysRaw(monthStart, 4),
+      dateFrom: null,
+      dateTo: null,
+      amount: 240000,
+    },
+    passive('Аренда жилья', 26000),
+    passive('Коммунальные', 6000),
+    passive('Ипотека', 37000),
+    passive('Питание', 25000),
+    passive('Каршеринг', 10000),
+    passive('Метро', 2000),
+    passive('Подписка Claude', 2700),
+    passive('Яндекс Драйв', 650),
+    passive('Интернет', 500),
+    passive('Мобильная связь', 389),
+  ]
+}
+
 /**
  * Засевает только пустые таблицы, а не upsert поверх них каждый раз.
  * main.tsx вызывает seed() при каждом запуске приложения — с задачи 4
@@ -721,7 +825,18 @@ export const CYCLES: Cycle[] = [
 export async function seed(): Promise<void> {
   await db.transaction(
     'rw',
-    [db.directives, db.funds, db.places, db.windows, db.settings, db.zones, db.cycles],
+    [
+      db.directives,
+      db.funds,
+      db.places,
+      db.windows,
+      db.settings,
+      db.zones,
+      db.cycles,
+      db.inventoryItems,
+      db.controlDateEntries,
+      db.financeState,
+    ],
     async () => {
       if ((await db.directives.count()) === 0) await db.directives.bulkPut(DIRECTIVES)
       if ((await db.funds.count()) === 0) await db.funds.bulkPut(FUNDS)
@@ -730,6 +845,9 @@ export async function seed(): Promise<void> {
       if ((await db.settings.count()) === 0) await db.settings.put(SETTINGS)
       if ((await db.zones.count()) === 0) await db.zones.bulkPut(ZONES)
       if ((await db.cycles.count()) === 0) await db.cycles.bulkPut(CYCLES)
+      if ((await db.inventoryItems.count()) === 0) await db.inventoryItems.bulkPut(INVENTORY_ITEMS)
+      if ((await db.controlDateEntries.count()) === 0) await db.controlDateEntries.bulkPut(financeSeedEntries())
+      if ((await db.financeState.count()) === 0) await db.financeState.put(FINANCE_STATE)
     },
   )
 }

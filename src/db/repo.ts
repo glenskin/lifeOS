@@ -17,6 +17,7 @@ import {
   assertProcStepDuration,
   assertPrecisionDuration,
   assertPrecisionEnergyCost,
+  assertResourceNeedShape,
 } from './schema'
 import type {
   Goal,
@@ -33,6 +34,10 @@ import type {
   Day,
   DayProfile,
   Zone,
+  ResourceNeed,
+  InventoryItem,
+  ControlDateEntry,
+  Fund,
 } from './schema'
 import { canAddGoal, checkPlanCapacity, shouldCheckPlanning, daysBetween, systemToday, toMinutes } from './computed'
 import { seed } from './seed'
@@ -93,11 +98,12 @@ export async function deleteGoal(id: string): Promise<void> {
       `Цель ${id} в статусе «${goal.status}»: удалять нельзя, нужно закрыть через closeGoal`,
     )
   }
-  await db.transaction('rw', db.goals, db.checkpoints, db.operations, async () => {
+  await db.transaction('rw', db.goals, db.checkpoints, db.operations, db.resourceNeeds, async () => {
     const cps = await db.checkpoints.where('goalId').equals(id).toArray()
     const cpIds = cps.map((c) => c.id)
     if (cpIds.length) {
       await db.operations.where('checkpointId').anyOf(cpIds).delete()
+      await db.resourceNeeds.where('checkpointId').anyOf(cpIds).delete()
       await db.checkpoints.bulkDelete(cpIds)
     }
     await db.goals.delete(id)
@@ -132,12 +138,65 @@ export async function updateCheckpoint(
   if (count === 0) throw new Error(`Чек-поинт ${id} не найден`)
 }
 
-/** Удаляет чек-поинт вместе с принадлежащими ему операциями. */
+/** Удаляет чек-поинт вместе с принадлежащими ему операциями и потребностями. */
 export async function deleteCheckpoint(id: string): Promise<void> {
-  await db.transaction('rw', db.checkpoints, db.operations, async () => {
+  await db.transaction('rw', db.checkpoints, db.operations, db.resourceNeeds, async () => {
     await db.operations.where('checkpointId').equals(id).delete()
+    await db.resourceNeeds.where('checkpointId').equals(id).delete()
     await db.checkpoints.delete(id)
   })
+}
+
+/* ────────────────────────────────────────────────────────────
+   Потребность в ресурсе на чек-поинте (задача «ресурсы цели», шаг 2,
+   см. Управление_ресурсами.md#Потребность_вводится_на_чек-поинте,_не_на_цели).
+   ──────────────────────────────────────────────────────────── */
+
+export type NewResourceNeed = Omit<ResourceNeed, 'id'> & { id?: string }
+
+export async function createResourceNeed(input: NewResourceNeed): Promise<string> {
+  const need: ResourceNeed = { ...input, id: input.id ?? crypto.randomUUID() }
+  assertResourceNeedShape(need)
+  await db.resourceNeeds.add(need)
+  return need.id
+}
+
+export async function getResourceNeed(id: string): Promise<ResourceNeed | undefined> {
+  return db.resourceNeeds.get(id)
+}
+
+export async function listResourceNeedsByCheckpoint(checkpointId: string): Promise<ResourceNeed[]> {
+  return db.resourceNeeds.where('checkpointId').equals(checkpointId).toArray()
+}
+
+export async function updateResourceNeed(
+  id: string,
+  changes: Partial<Omit<ResourceNeed, 'id'>>,
+): Promise<void> {
+  const existing = await db.resourceNeeds.get(id)
+  if (!existing) throw new Error(`Потребность ${id} не найдена`)
+  const merged: ResourceNeed = { ...existing, ...changes }
+  assertResourceNeedShape(merged)
+  await db.resourceNeeds.update(id, changes)
+}
+
+export async function deleteResourceNeed(id: string): Promise<void> {
+  await db.resourceNeeds.delete(id)
+}
+
+/* ────────────────────────────────────────────────────────────
+   Инвентарь — минимальная версия (задача «ресурсы цели», шаг 2, см.
+   schema.ts#InventoryItem). Только чтение отсюда: создание/правка —
+   у будущего полноценного экрана «Инвентарь», сид засевает шесть
+   стартовых позиций (см. seed.ts).
+   ──────────────────────────────────────────────────────────── */
+
+export async function listInventoryItems(): Promise<InventoryItem[]> {
+  return db.inventoryItems.toArray()
+}
+
+export async function getInventoryItem(id: string): Promise<InventoryItem | undefined> {
+  return db.inventoryItems.get(id)
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -858,6 +917,74 @@ export async function deleteWindow(code: WindowCode): Promise<void> {
 
 export async function updateEnergyCarryOps(values: Record<EnergyType, number>): Promise<void> {
   await db.settings.put({ id: 'singleton', energyCarryOps: values })
+}
+
+/* ────────────────────────────────────────────────────────────
+   Гроссбух контрольных дат (задача «финансовый прогноз», шаг 2). Только
+   source='manual' — строки, порождённые ResourceNeed целей, не хранятся
+   здесь вовсе (см. schema.ts#ControlDateEntry, computed.ts#
+   computeGoalLedgerRows) и потому не редактируются этим CRUD.
+   ──────────────────────────────────────────────────────────── */
+
+export type NewControlDateEntry = Omit<ControlDateEntry, 'id'> & { id?: string }
+
+export async function createControlDateEntry(input: NewControlDateEntry): Promise<string> {
+  const entry: ControlDateEntry = { ...input, id: input.id ?? crypto.randomUUID() }
+  await db.controlDateEntries.add(entry)
+  return entry.id
+}
+
+export async function getControlDateEntry(id: string): Promise<ControlDateEntry | undefined> {
+  return db.controlDateEntries.get(id)
+}
+
+export async function listControlDateEntries(): Promise<ControlDateEntry[]> {
+  return db.controlDateEntries.toArray()
+}
+
+export async function updateControlDateEntry(
+  id: string,
+  changes: Partial<Omit<ControlDateEntry, 'id'>>,
+): Promise<void> {
+  const count = await db.controlDateEntries.update(id, changes)
+  if (count === 0) throw new Error(`Запись гроссбуха ${id} не найдена`)
+}
+
+export async function deleteControlDateEntry(id: string): Promise<void> {
+  await db.controlDateEntries.delete(id)
+}
+
+/* ────────────────────────────────────────────────────────────
+   Стартовый баланс месяца — одно число-синглтон, не история по месяцам
+   (см. schema.ts#FinanceState — задача прямо разрешает не мудрить).
+   ──────────────────────────────────────────────────────────── */
+
+export async function updateFinanceStartBalance(value: number): Promise<void> {
+  await db.financeState.put({ id: 'singleton', startBalance: value })
+}
+
+/* ────────────────────────────────────────────────────────────
+   Фонды — доли фиксированы (Фонды.md), правка отсюда не предполагается.
+   Единственная запись — накопление по кнопке «Полный пересчёт»
+   (задача «финансовый прогноз», шаг 2): фиксирует долю прибыли месяца в
+   Fund.balance, а не пересчитывает его на лету при каждом рендере —
+   иначе непонятно, что откуда накопилось (см. ЗАДАЧА_финансовый_
+   прогноз_шаг2.md, «Схема»). Без истории по месяцам — задача прямо
+   разрешает упростить до этого.
+   ──────────────────────────────────────────────────────────── */
+
+export async function listFunds(): Promise<Fund[]> {
+  return db.funds.toArray()
+}
+
+export async function applyMonthlyFundAccrual(profit: number): Promise<void> {
+  await db.transaction('rw', db.funds, async () => {
+    const funds = await db.funds.toArray()
+    for (const f of funds) {
+      const share = Math.round((profit * f.sharePct) / 100)
+      await db.funds.update(f.id, { balance: f.balance + share })
+    }
+  })
 }
 
 /* ────────────────────────────────────────────────────────────

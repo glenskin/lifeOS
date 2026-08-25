@@ -236,6 +236,35 @@ export interface Checkpoint {
   replicantOf: string | null
 }
 
+export type ResourceNeedKind = 'деньги' | 'инвентарь' | 'материал'
+
+export type InventoryResolution = 'уже_есть' | 'купить' | 'аренда'
+
+/**
+ * Потребность вводится на чек-поинте, не на цели (см.
+ * Управление_ресурсами.md#Потребность_вводится_на_чек-поинте,_не_на_цели):
+ * смета цели — агрегат снизу вверх по этим записям, не отдельно
+ * вводимая сумма. Поля, не относящиеся к текущему kind, остаются null —
+ * какие именно см. assertResourceNeedShape.
+ */
+export interface ResourceNeed {
+  id: string
+  checkpointId: string
+  kind: ResourceNeedKind
+  /** Повод (деньги) или название (инвентарь при купить/аренда, материал). */
+  label: string
+  /** kind=деньги — сумма; kind=материал — цена за единицу, необязательно. */
+  amount: number | null
+  /** Только kind=материал. */
+  quantity: number | null
+  /** Только kind=инвентарь. */
+  inventoryResolution: InventoryResolution | null
+  /** Только kind=инвентарь, resolution=уже_есть. */
+  inventoryItemId: string | null
+  /** Только kind=инвентарь, resolution=аренда — одна сумма за весь срок. */
+  rentCost: number | null
+}
+
 /**
  * Операция принадлежит ровно одному владельцу: чек-поинту, дню цикла,
  * шагу процедуры или зоне (четвёртый владелец — разовая операция без
@@ -507,6 +536,58 @@ export interface Estimate {
   neededBy: string
 }
 
+export type InventoryDesignation = 'базовый' | 'целевой' | 'экипировка'
+
+/**
+ * Минимальная версия из Инвентарь.md — только то, что нужно резолюции
+ * «уже есть» у ResourceNeed. Регламент, критичность, состояние,
+ * собственность — не сюда, они принадлежат будущему полноценному
+ * экрану «Инвентарь» (см. задача «ресурсы цели», шаг 2, «Чего нет»).
+ */
+export interface InventoryItem {
+  id: string
+  name: string
+  designation: InventoryDesignation
+}
+
+export type ControlDateKind = 'доход' | 'β-пассив'
+export type ControlDateOccurrence = 'Е' | 'П'
+
+/**
+ * Гроссбух контрольных дат (задача «финансовый прогноз», шаг 2, см.
+ * Управление_ресурсами.md#МОДУЛЬ:_ФИНАНСОВЫЙ_ПРОГНОЗ). Хранит только
+ * записи, введённые вручную — денежные потребности чек-поинтов целей
+ * не дублируются сюда отдельной записью с source/sourceResourceNeedId,
+ * как черновик схемы в задаче предполагал: они собираются на лету join'ом
+ * по незавершённым чек-поинтам (см. computed.ts#computeGoalLedgerRows),
+ * поэтому правка ResourceNeed или отметка чек-поинта достигнутым сразу
+ * отражается в /finance без риска зависшей копии.
+ */
+export interface ControlDateEntry {
+  id: string
+  label: string
+  kind: ControlDateKind
+  occurrence: ControlDateOccurrence
+  /** occurrence = Е */
+  date: string | null
+  /** occurrence = П */
+  dateFrom: string | null
+  dateTo: string | null
+  /** Положительное число — знак определяется kind при подсчёте. */
+  amount: number
+}
+
+/**
+ * Единственная запись-синглтон — баланс на стартовую дату месяца
+ * (см. Управление_ресурсами.md#Смета_цели: «стартовый баланс — не строка
+ * гроссбуха, отдельное поле месяца»). Не история по месяцам — задача
+ * прямо разрешает упростить до одного текущего числа, не мудрить.
+ */
+export interface FinanceState {
+  id: 'singleton'
+  startBalance: number
+}
+
 /* ────────────────────────────────────────────────────────────
    День и события
    ──────────────────────────────────────────────────────────── */
@@ -645,6 +726,10 @@ export class SusDb extends Dexie {
   funds!: EntityTable<Fund, 'id'>
   finEntries!: EntityTable<FinEntry, 'id'>
   estimates!: EntityTable<Estimate, 'id'>
+  inventoryItems!: EntityTable<InventoryItem, 'id'>
+  resourceNeeds!: EntityTable<ResourceNeed, 'id'>
+  controlDateEntries!: EntityTable<ControlDateEntry, 'id'>
+  financeState!: EntityTable<FinanceState, 'id'>
   days!: EntityTable<Day, 'onDate'>
   events!: EntityTable<SusEvent, 'id'>
 
@@ -1236,6 +1321,35 @@ export class SusDb extends Dexie {
             delete op.templateOpId
           })
       })
+
+    /**
+     * Аддитивно: инвентарь и потребность в ресурсе на чек-поинте (задача
+     * «ресурсы цели», шаг 2, см. Управление_ресурсами.md#ОБЕСПЕЧЕННОСТЬ_
+     * ЦЕЛИ, Инвентарь.md). Обе таблицы новые, данных до этой версии не
+     * было — upgrade не нужен. seed() заполняет inventoryItems шестью
+     * позициями из статического списка шага 1 (см. seed.ts), сама
+     * таблица пуста до первого запуска.
+     */
+    this.version(11).stores({
+      inventoryItems: 'id',
+      resourceNeeds: 'id, checkpointId, kind',
+    })
+
+    /**
+     * Аддитивно: гроссбух контрольных дат и стартовый баланс месяца
+     * (задача «финансовый прогноз», шаг 2, см. Управление_ресурсами.md#
+     * МОДУЛЬ:_ФИНАНСОВЫЙ_ПРОГНОЗ). Обе таблицы новые — до этой версии
+     * гроссбух жил в React-состоянии /finance (шаг 1), в Dexie данных не
+     * было, upgrade не нужен. Fund.balance уже существовал с версии 1
+     * (заводился нулём в seed.ts) — здесь просто становится настоящим
+     * накопленным остатком вместо нечитаемого поля: миграция схемы Fund
+     * не нужна, только новое поведение поверх старого поля (см. repo.ts#
+     * applyMonthlyFundAccrual).
+     */
+    this.version(12).stores({
+      controlDateEntries: 'id, kind',
+      financeState: 'id',
+    })
   }
 }
 
@@ -1292,5 +1406,27 @@ export function assertPrecisionDuration(op: Operation): void {
 export function assertPrecisionEnergyCost(op: Operation): void {
   if (op.precision && op.energyCost === 0) {
     throw new Error(`Операция ${op.id}: у прецизионной операции стоимость не может быть нулевой`)
+  }
+}
+
+/**
+ * Обязательные поля потребности зависят от kind — Dexie схему не
+ * валидирует, проверять при записи (см. ResourceNeed).
+ */
+export function assertResourceNeedShape(n: ResourceNeed): void {
+  if (n.kind === 'деньги') {
+    if (n.amount === null) throw new Error(`Потребность ${n.id}: у денег обязательна сумма`)
+  } else if (n.kind === 'материал') {
+    if (n.quantity === null) throw new Error(`Потребность ${n.id}: у материала обязательно количество`)
+  } else {
+    if (n.inventoryResolution === null) {
+      throw new Error(`Потребность ${n.id}: у инвентаря обязательна резолюция`)
+    }
+    if (n.inventoryResolution === 'уже_есть' && n.inventoryItemId === null) {
+      throw new Error(`Потребность ${n.id}: резолюция «уже есть» требует ссылку на позицию инвентаря`)
+    }
+    if (n.inventoryResolution === 'аренда' && n.rentCost === null) {
+      throw new Error(`Потребность ${n.id}: резолюция «аренда» требует сумму аренды`)
+    }
   }
 }

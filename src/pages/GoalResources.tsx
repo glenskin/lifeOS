@@ -1,21 +1,22 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import type { Checkpoint } from '../db/schema'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../db/schema'
+import type { Checkpoint, InventoryItem, ResourceNeed, ResourceNeedKind, InventoryResolution } from '../db/schema'
+import {
+  listResourceNeedsByCheckpoint,
+  createResourceNeed,
+  updateResourceNeed,
+  deleteResourceNeed,
+  listInventoryItems,
+} from '../db/repo'
+import { computeGoalEstimate, computeGoalInventorySupply } from '../db/computed'
 
 /**
- * Шаг 1 (интерфейс на заглушках) — см. ЗАДАЧА_ресурсы_цели_шаг1.md.
- * Ничего здесь не сохраняется в БД: список записей живёт в состоянии
- * GoalPage и пропадает при перезагрузке. Схема — шаг 2.
+ * Шаг 2 (см. ЗАДАЧА_ресурсы_цели_шаг2.md) — потребность в ресурсе на
+ * чек-поинте и минимальный «Инвентарь» живут в Dexie, не в состоянии
+ * React. Шаг 1 держал их как заглушку (ЗАДАЧА_ресурсы_цели_шаг1.md).
  */
-
-export type InventoryResolution = 'уже_есть' | 'купить' | 'аренда'
-
-export type ResourceNeed =
-  | { id: string; kind: 'деньги'; amount: number; reason: string }
-  | { id: string; kind: 'инвентарь'; resolution: InventoryResolution; name: string; rentAmount: number | null }
-  | { id: string; kind: 'материал'; name: string; qty: number; unitPrice: number | null }
-
-export type NeedsByCheckpoint = Record<string, ResourceNeed[]>
 
 const RESOLUTION_LABEL: Record<InventoryResolution, string> = {
   уже_есть: 'уже есть',
@@ -23,70 +24,55 @@ const RESOLUTION_LABEL: Record<InventoryResolution, string> = {
   аренда: 'нужно взять в аренду',
 }
 
-/** Статичный набор-заглушка (в духе ZONES_PLAN из задачи 9) — не таблица «Инвентарь», та будет отдельной задачей. */
-const STUB_INVENTORY = ['Рабочий ноутбук', 'Костюм представительский', 'Спортивная форма', 'Учебные материалы по языку', 'Обувь деловая', 'Инструменты бытовые']
+/** Форма записи, которую пишет каждый из трёх Form-компонентов — id и checkpointId добавляются вызывающей стороной. */
+type NeedFields = Omit<ResourceNeed, 'id' | 'checkpointId'>
 
-function needSum(need: ResourceNeed): number {
-  if (need.kind === 'деньги') return need.amount
-  if (need.kind === 'инвентарь') return need.resolution === 'аренда' ? need.rentAmount ?? 0 : 0
-  return need.unitPrice !== null ? need.qty * need.unitPrice : 0
-}
-
-function describeNeed(need: ResourceNeed): string {
-  if (need.kind === 'деньги') return `${need.reason || 'без повода'} · ${need.amount} ₽`
-  if (need.kind === 'инвентарь') {
-    const suffix = need.resolution === 'аренда' && need.rentAmount !== null ? ` · ${need.rentAmount} ₽ аренда` : ''
-    return `${need.name || 'без названия'} · ${RESOLUTION_LABEL[need.resolution]}${suffix}`
+function describeNeed(n: ResourceNeed, itemById: Map<string, InventoryItem>): string {
+  if (n.kind === 'деньги') return `${n.label || 'без повода'} · ${n.amount} ₽`
+  if (n.kind === 'инвентарь') {
+    if (n.inventoryResolution === 'уже_есть') {
+      const item = n.inventoryItemId ? itemById.get(n.inventoryItemId) : undefined
+      return `${item?.name ?? 'позиция не найдена'} · уже есть`
+    }
+    const suffix = n.inventoryResolution === 'аренда' ? ` · ${n.rentCost ?? 0} ₽ аренда` : ''
+    return `${n.label || 'без названия'} · ${RESOLUTION_LABEL[n.inventoryResolution ?? 'купить']}${suffix}`
   }
-  const price = need.unitPrice !== null ? ` · ${need.unitPrice} ₽/шт` : ''
-  return `${need.name || 'без названия'} · ${need.qty} шт${price}`
+  const price = n.amount !== null ? ` · ${n.amount} ₽/шт` : ''
+  return `${n.label || 'без названия'} · ${n.quantity ?? 0} шт${price}`
 }
 
-type Availability = 'обеспечена' | 'частично' | 'не_обеспечена' | 'не_требуется'
-
-const AVAILABILITY_LABEL: Record<Availability, string> = {
-  обеспечена: 'обеспечена',
-  частично: 'частично',
-  не_обеспечена: 'не обеспечена',
-  не_требуется: 'не требуется',
-}
-
-const AVAILABILITY_CHIP: Record<Availability, string> = {
-  обеспечена: 'chip ok',
-  частично: 'chip warn',
-  не_обеспечена: 'chip bad',
-  не_требуется: 'chip',
-}
-
-function inventoryAvailability(allNeeds: ResourceNeed[]): Availability {
-  const inventory = allNeeds.filter((n): n is Extract<ResourceNeed, { kind: 'инвентарь' }> => n.kind === 'инвентарь')
-  if (inventory.length === 0) return 'не_требуется'
-  const covered = inventory.filter((n) => n.resolution !== 'купить').length
-  if (covered === inventory.length) return 'обеспечена'
-  if (covered === 0) return 'не_обеспечена'
-  return 'частично'
+async function saveNeed(checkpointId: string, existingId: string | null, fields: NeedFields): Promise<void> {
+  if (existingId) await updateResourceNeed(existingId, fields)
+  else await createResourceNeed({ checkpointId, ...fields })
 }
 
 /* ────────────────────────────────────────────────────────────
-   Секция «Ресурсы» на чек-поинте — форма на заглушках, без БД
+   Секция «Ресурсы» на чек-поинте — создание, редактирование, удаление
    ──────────────────────────────────────────────────────────── */
 
-export function CheckpointResourcesSection({
-  needs,
-  onChange,
-}: {
-  needs: ResourceNeed[]
-  onChange: (next: ResourceNeed[]) => void
-}) {
-  const [adding, setAdding] = useState<ResourceNeed['kind'] | null>(null)
+export function CheckpointResourcesSection({ checkpointId }: { checkpointId: string }) {
+  const needs = useLiveQuery(() => listResourceNeedsByCheckpoint(checkpointId), [checkpointId])
+  const inventoryItems = useLiveQuery(() => listInventoryItems(), [])
+  const itemById = new Map((inventoryItems ?? []).map((i) => [i.id, i]))
 
-  function remove(id: string) {
-    onChange(needs.filter((n) => n.id !== id))
+  const [adding, setAdding] = useState<ResourceNeedKind | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+
+  const editingNeed = (needs ?? []).find((n) => n.id === editingId) ?? null
+
+  function startEdit(id: string) {
+    setEditingId(id)
+    setAdding(null)
   }
 
-  function add(need: ResourceNeed) {
-    onChange([...needs, need])
-    setAdding(null)
+  function startAdd(kind: ResourceNeedKind) {
+    setAdding(kind)
+    setEditingId(null)
+  }
+
+  async function remove(id: string) {
+    await deleteResourceNeed(id)
+    if (editingId === id) setEditingId(null)
   }
 
   return (
@@ -94,58 +80,116 @@ export function CheckpointResourcesSection({
       <div className="f-l" style={{ marginBottom: 4 }}>
         Ресурсы
       </div>
-      {needs.length > 0 ? (
-        needs.map((n) => (
-          <div className="row" key={n.id} style={{ padding: '4px 0' }}>
-            <span className="chip">{n.kind}</span>
-            {describeNeed(n)}
-            <span className="r-end">
-              <button type="button" className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => remove(n.id)}>
-                убрать
-              </button>
-            </span>
-          </div>
-        ))
+      {needs && needs.length > 0 ? (
+        needs.map((n) =>
+          editingId === n.id ? null : (
+            <div className="row" key={n.id} style={{ padding: '4px 0' }}>
+              <span className="chip">{n.kind}</span>
+              {describeNeed(n, itemById)}
+              <span className="r-end">
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  onClick={() => startEdit(n.id)}
+                >
+                  редактировать
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  onClick={() => remove(n.id)}
+                >
+                  убрать
+                </button>
+              </span>
+            </div>
+          ),
+        )
       ) : (
         <div className="empty" style={{ padding: '4px 0' }}>
           Ресурсов не заявлено
         </div>
       )}
 
-      {adding === null ? (
+      {editingNeed ? (
+        <NeedFormByKind
+          kind={editingNeed.kind}
+          initial={editingNeed}
+          inventoryItems={inventoryItems ?? []}
+          onSave={(fields) => saveNeed(checkpointId, editingNeed.id, fields).then(() => setEditingId(null))}
+          onCancel={() => setEditingId(null)}
+        />
+      ) : adding === null ? (
         <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-          <button type="button" className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setAdding('деньги')}>
+          <button type="button" className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => startAdd('деньги')}>
             + деньги
           </button>
-          <button type="button" className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setAdding('инвентарь')}>
+          <button type="button" className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => startAdd('инвентарь')}>
             + инвентарь
           </button>
-          <button type="button" className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setAdding('материал')}>
+          <button type="button" className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => startAdd('материал')}>
             + материал
           </button>
         </div>
-      ) : adding === 'деньги' ? (
-        <MoneyForm onAdd={add} onCancel={() => setAdding(null)} />
-      ) : adding === 'инвентарь' ? (
-        <InventoryForm onAdd={add} onCancel={() => setAdding(null)} />
       ) : (
-        <MaterialForm onAdd={add} onCancel={() => setAdding(null)} />
+        <NeedFormByKind
+          kind={adding}
+          initial={null}
+          inventoryItems={inventoryItems ?? []}
+          onSave={(fields) => saveNeed(checkpointId, null, fields).then(() => setAdding(null))}
+          onCancel={() => setAdding(null)}
+        />
       )}
     </div>
   )
 }
 
-function MoneyForm({ onAdd, onCancel }: { onAdd: (n: ResourceNeed) => void; onCancel: () => void }) {
-  const [amount, setAmount] = useState('')
-  const [reason, setReason] = useState('')
+function NeedFormByKind({
+  kind,
+  initial,
+  inventoryItems,
+  onSave,
+  onCancel,
+}: {
+  kind: ResourceNeedKind
+  initial: ResourceNeed | null
+  inventoryItems: InventoryItem[]
+  onSave: (fields: NeedFields) => void
+  onCancel: () => void
+}) {
+  if (kind === 'деньги') return <MoneyForm initial={initial} onSave={onSave} onCancel={onCancel} />
+  if (kind === 'инвентарь')
+    return <InventoryForm initial={initial} inventoryItems={inventoryItems} onSave={onSave} onCancel={onCancel} />
+  return <MaterialForm initial={initial} onSave={onSave} onCancel={onCancel} />
+}
+
+function MoneyForm({
+  initial,
+  onSave,
+  onCancel,
+}: {
+  initial: ResourceNeed | null
+  onSave: (fields: NeedFields) => void
+  onCancel: () => void
+}) {
+  const [amount, setAmount] = useState(initial?.amount !== null && initial?.amount !== undefined ? String(initial.amount) : '')
+  const [reason, setReason] = useState(initial?.label ?? '')
 
   function submit(e: FormEvent) {
     e.preventDefault()
     const n = Number(amount)
     if (!n || n <= 0) return
-    onAdd({ id: crypto.randomUUID(), kind: 'деньги', amount: n, reason: reason.trim() })
-    setAmount('')
-    setReason('')
+    onSave({
+      kind: 'деньги',
+      label: reason.trim(),
+      amount: n,
+      quantity: null,
+      inventoryResolution: null,
+      inventoryItemId: null,
+      rentCost: null,
+    })
   }
 
   return (
@@ -162,7 +206,7 @@ function MoneyForm({ onAdd, onCancel }: { onAdd: (n: ResourceNeed) => void; onCa
       </div>
       <div style={{ display: 'flex', gap: 6 }}>
         <button className="btn p" type="submit" disabled={!amount}>
-          Добавить
+          {initial ? 'Сохранить' : 'Добавить'}
         </button>
         <button className="btn" type="button" onClick={onCancel}>
           отмена
@@ -172,26 +216,41 @@ function MoneyForm({ onAdd, onCancel }: { onAdd: (n: ResourceNeed) => void; onCa
   )
 }
 
-function InventoryForm({ onAdd, onCancel }: { onAdd: (n: ResourceNeed) => void; onCancel: () => void }) {
-  const [resolution, setResolution] = useState<InventoryResolution>('уже_есть')
-  const [existing, setExisting] = useState(STUB_INVENTORY[0])
-  const [name, setName] = useState('')
-  const [rentAmount, setRentAmount] = useState('')
+function InventoryForm({
+  initial,
+  inventoryItems,
+  onSave,
+  onCancel,
+}: {
+  initial: ResourceNeed | null
+  inventoryItems: InventoryItem[]
+  onSave: (fields: NeedFields) => void
+  onCancel: () => void
+}) {
+  const [resolution, setResolution] = useState<InventoryResolution>(initial?.inventoryResolution ?? 'уже_есть')
+  const [existingId, setExistingId] = useState(initial?.inventoryItemId ?? inventoryItems[0]?.id ?? '')
+  const [name, setName] = useState(initial && initial.inventoryResolution !== 'уже_есть' ? initial.label : '')
+  const [rentCost, setRentCost] = useState(
+    initial?.rentCost !== null && initial?.rentCost !== undefined ? String(initial.rentCost) : '',
+  )
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    const finalName = resolution === 'уже_есть' ? existing : name.trim()
-    if (!finalName) return
-    if (resolution === 'аренда' && (!rentAmount || Number(rentAmount) <= 0)) return
-    onAdd({
-      id: crypto.randomUUID(),
+    if (resolution === 'уже_есть') {
+      if (!existingId) return
+    } else {
+      if (!name.trim()) return
+      if (resolution === 'аренда' && (!rentCost || Number(rentCost) <= 0)) return
+    }
+    onSave({
       kind: 'инвентарь',
-      resolution,
-      name: finalName,
-      rentAmount: resolution === 'аренда' ? Number(rentAmount) : null,
+      label: resolution === 'уже_есть' ? '' : name.trim(),
+      amount: null,
+      quantity: null,
+      inventoryResolution: resolution,
+      inventoryItemId: resolution === 'уже_есть' ? existingId : null,
+      rentCost: resolution === 'аренда' ? Number(rentCost) : null,
     })
-    setName('')
-    setRentAmount('')
   }
 
   return (
@@ -215,13 +274,17 @@ function InventoryForm({ onAdd, onCancel }: { onAdd: (n: ResourceNeed) => void; 
       {resolution === 'уже_есть' ? (
         <div className="field">
           <label className="f-l">Позиция инвентаря</label>
-          <select value={existing} onChange={(e) => setExisting(e.target.value)}>
-            {STUB_INVENTORY.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
+          {inventoryItems.length > 0 ? (
+            <select value={existingId} onChange={(e) => setExistingId(e.target.value)}>
+              {inventoryItems.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="empty">Позиций инвентаря пока нет</div>
+          )}
         </div>
       ) : (
         <div className="field">
@@ -233,13 +296,13 @@ function InventoryForm({ onAdd, onCancel }: { onAdd: (n: ResourceNeed) => void; 
       {resolution === 'аренда' && (
         <div className="field">
           <label className="f-l">Сумма аренды за весь срок</label>
-          <input type="number" min={1} value={rentAmount} onChange={(e) => setRentAmount(e.target.value)} />
+          <input type="number" min={1} value={rentCost} onChange={(e) => setRentCost(e.target.value)} />
         </div>
       )}
 
       <div style={{ display: 'flex', gap: 6 }}>
         <button className="btn p" type="submit">
-          Добавить
+          {initial ? 'Сохранить' : 'Добавить'}
         </button>
         <button className="btn" type="button" onClick={onCancel}>
           отмена
@@ -249,24 +312,33 @@ function InventoryForm({ onAdd, onCancel }: { onAdd: (n: ResourceNeed) => void; 
   )
 }
 
-function MaterialForm({ onAdd, onCancel }: { onAdd: (n: ResourceNeed) => void; onCancel: () => void }) {
-  const [name, setName] = useState('')
-  const [qty, setQty] = useState('1')
-  const [unitPrice, setUnitPrice] = useState('')
+function MaterialForm({
+  initial,
+  onSave,
+  onCancel,
+}: {
+  initial: ResourceNeed | null
+  onSave: (fields: NeedFields) => void
+  onCancel: () => void
+}) {
+  const [name, setName] = useState(initial?.label ?? '')
+  const [qty, setQty] = useState(initial?.quantity !== null && initial?.quantity !== undefined ? String(initial.quantity) : '1')
+  const [unitPrice, setUnitPrice] = useState(
+    initial?.amount !== null && initial?.amount !== undefined ? String(initial.amount) : '',
+  )
 
   function submit(e: FormEvent) {
     e.preventDefault()
     if (!name.trim() || !qty || Number(qty) <= 0) return
-    onAdd({
-      id: crypto.randomUUID(),
+    onSave({
       kind: 'материал',
-      name: name.trim(),
-      qty: Number(qty),
-      unitPrice: unitPrice ? Number(unitPrice) : null,
+      label: name.trim(),
+      amount: unitPrice ? Number(unitPrice) : null,
+      quantity: Number(qty),
+      inventoryResolution: null,
+      inventoryItemId: null,
+      rentCost: null,
     })
-    setName('')
-    setQty('1')
-    setUnitPrice('')
   }
 
   return (
@@ -287,7 +359,7 @@ function MaterialForm({ onAdd, onCancel }: { onAdd: (n: ResourceNeed) => void; o
       </div>
       <div style={{ display: 'flex', gap: 6 }}>
         <button className="btn p" type="submit" disabled={!name.trim()}>
-          Добавить
+          {initial ? 'Сохранить' : 'Добавить'}
         </button>
         <button className="btn" type="button" onClick={onCancel}>
           отмена
@@ -298,33 +370,46 @@ function MaterialForm({ onAdd, onCancel }: { onAdd: (n: ResourceNeed) => void; o
 }
 
 /* ────────────────────────────────────────────────────────────
-   Обеспеченность цели — две строки, агрегат снизу вверх по стубу
+   Обеспеченность цели — деньги нейтральной суммой (вердикт требует
+   реального баланса фонда — не эта задача, см. ЗАДАЧА_ресурсы_цели_шаг2.md),
+   инвентарь — счёт по трём резолюциям.
    ──────────────────────────────────────────────────────────── */
 
-export function AvailabilityCard({ needsByCheckpoint }: { needsByCheckpoint: NeedsByCheckpoint }) {
-  const allNeeds = Object.values(needsByCheckpoint).flat()
-  const money = allNeeds.reduce((sum, n) => sum + needSum(n), 0)
-  const inventory = inventoryAvailability(allNeeds)
+export function AvailabilityCard({ goalId }: { goalId: string }) {
+  const estimate = useLiveQuery(() => computeGoalEstimate(goalId), [goalId])
+  const inventorySupply = useLiveQuery(() => computeGoalInventorySupply(goalId), [goalId])
+
+  const moneyTotal = estimate?.moneyTotal ?? 0
+  const unpriced = estimate?.unpricedToBuyCount ?? 0
+  const inv = inventorySupply ?? { toBuy: 0, rent: 0, have: 0 }
+  const hasInventory = inv.toBuy + inv.rent + inv.have > 0
+  const inventoryParts = [
+    inv.toBuy > 0 ? `${inv.toBuy} нужно купить` : null,
+    inv.rent > 0 ? `${inv.rent} в аренду` : null,
+    inv.have > 0 ? `${inv.have} уже есть` : null,
+  ].filter((p): p is string => p !== null)
 
   return (
     <div className="card">
       <div className="card-h">
         <h3>Обеспеченность</h3>
         <span className="mono" style={{ fontSize: 11, color: 'var(--dim-2)' }}>
-          по стубу, без реального фонда
+          по смете чек-поинтов, без реального фонда
         </span>
       </div>
       <div className="row">
         Деньги
         <span className="r-end">
-          <span className="mono">{money} ₽ по смете</span>
-          <span className="chip">{money > 0 ? 'без сверки с фондом' : 'не требуется'}</span>
+          <span className="mono">
+            {moneyTotal} ₽ по смете{unpriced > 0 ? ` · +${unpriced} к покупке, цена не оценена` : ''}
+          </span>
+          <span className="chip">{moneyTotal > 0 ? 'без сверки с фондом' : 'не требуется'}</span>
         </span>
       </div>
       <div className="row">
         Инвентарь
         <span className="r-end">
-          <span className={AVAILABILITY_CHIP[inventory]}>{AVAILABILITY_LABEL[inventory]}</span>
+          {hasInventory ? <span className="mono">{inventoryParts.join(' · ')}</span> : <span className="chip">не требуется</span>}
         </span>
       </div>
       <div className="hint">
@@ -338,14 +423,20 @@ export function AvailabilityCard({ needsByCheckpoint }: { needsByCheckpoint: Nee
    Вкладка «Ресурсы» — свод по чек-поинтам, только для чтения
    ──────────────────────────────────────────────────────────── */
 
-export function ResourcesSummaryCard({
-  checkpoints,
-  needsByCheckpoint,
-}: {
-  checkpoints: Checkpoint[]
-  needsByCheckpoint: NeedsByCheckpoint
-}) {
-  const withNeeds = checkpoints.filter((cp) => (needsByCheckpoint[cp.id]?.length ?? 0) > 0)
+export function ResourcesSummaryCard({ checkpoints }: { checkpoints: Checkpoint[] }) {
+  const cpIds = checkpoints.map((cp) => cp.id)
+  const needs = useLiveQuery(
+    () => (cpIds.length ? db.resourceNeeds.where('checkpointId').anyOf(cpIds).toArray() : Promise.resolve([])),
+    [cpIds.join(',')],
+  )
+  const inventoryItems = useLiveQuery(() => listInventoryItems(), [])
+  const itemById = new Map((inventoryItems ?? []).map((i) => [i.id, i]))
+
+  const byCheckpoint = new Map<string, ResourceNeed[]>()
+  for (const n of needs ?? []) {
+    byCheckpoint.set(n.checkpointId, [...(byCheckpoint.get(n.checkpointId) ?? []), n])
+  }
+  const withNeeds = checkpoints.filter((cp) => (byCheckpoint.get(cp.id)?.length ?? 0) > 0)
 
   return (
     <div className="card">
@@ -357,11 +448,16 @@ export function ResourcesSummaryCard({
           <div key={cp.id} style={{ marginBottom: 10 }}>
             <div className="f-l" style={{ margin: '6px 0 2px' }}>
               {cp.title}
+              {cp.plannedAt && (
+                <span className="mono" style={{ marginLeft: 6, color: 'var(--dim-2)' }}>
+                  {cp.plannedAt}
+                </span>
+              )}
             </div>
-            {(needsByCheckpoint[cp.id] ?? []).map((n) => (
+            {(byCheckpoint.get(cp.id) ?? []).map((n) => (
               <div className="row" key={n.id} style={{ border: 'none', padding: '2px 0' }}>
                 <span className="chip">{n.kind}</span>
-                {describeNeed(n)}
+                {describeNeed(n, itemById)}
               </div>
             ))}
           </div>
