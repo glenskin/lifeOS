@@ -14,6 +14,7 @@ import type {
   DayProfile,
   EnergyType,
   Goal,
+  GoalStatus,
   Influence,
   Operation,
   Place,
@@ -1117,6 +1118,130 @@ export async function canAddGoal(influence: Influence): Promise<{ ok: boolean; r
     }
   }
   return { ok: true }
+}
+
+/* ────────────────────────────────────────────────────────────
+   Расхождение план/факт чек-поинта.
+   Дедлайнов на личные цели нет намеренно — расхождение не «просрочка»,
+   а данные о том, был ли горизонт реалистичным (см. Шаблон_цели.md).
+   Знак сохраняется: положительное — позже плана, отрицательное — раньше.
+   ──────────────────────────────────────────────────────────── */
+
+export function computeCheckpointDivergence(cp: {
+  plannedAt: string | null
+  actualAt: string | null
+}): number | null {
+  if (!cp.plannedAt || !cp.actualAt) return null
+  return daysBetween(cp.plannedAt, cp.actualAt)
+}
+
+/* ────────────────────────────────────────────────────────────
+   Следующий шаг цели.
+   «Если поле "следующий шаг" пустое — цель либо заблокирована, либо
+   мёртвая. Третьего не бывает» (Шаблон_цели.md#СОСТОЯНИЕ). Берётся
+   только среди чек-поинтов, ещё не достигнутых (actualAt === null),
+   и только операций вида «действие», которые можно сделать прямо
+   сейчас — не «ожидание» и не «заблокирована».
+   ──────────────────────────────────────────────────────────── */
+
+export interface GoalNextStep {
+  operation: Operation | null
+  waiting: Operation[]
+  blocked: Operation[]
+}
+
+export async function computeGoalNextStep(goalId: string): Promise<GoalNextStep> {
+  const cps = await db.checkpoints.where('goalId').equals(goalId).toArray()
+  const openCpIds = cps.filter((c) => c.actualAt === null).map((c) => c.id)
+  const ops = openCpIds.length ? await db.operations.where('checkpointId').anyOf(openCpIds).toArray() : []
+
+  const eligible = ops.filter(
+    (o) =>
+      o.kind === 'действие' &&
+      o.plannedFor !== null &&
+      o.status !== 'выполнена' &&
+      o.status !== 'заблокирована' &&
+      o.status !== 'ожидание',
+  )
+  eligible.sort((a, b) => a.plannedFor!.localeCompare(b.plannedFor!))
+
+  const waiting = ops.filter((o) => o.kind === 'ожидание' && o.status !== 'выполнена')
+  const blocked = ops.filter((o) => o.status === 'заблокирована')
+
+  return { operation: eligible[0] ?? null, waiting, blocked }
+}
+
+/* ────────────────────────────────────────────────────────────
+   Группировка целей для списка и счётчик лимита.
+   Четыре вкладки — по одному смыслу на вкладку, без склейки статусов
+   (см. ЗАДАЧА_UI_цели_правка_статусы.md, п. 2): «планируется» и
+   «активна» больше не делят одну вкладку, иначе счётчик лимита (только
+   по «активна») противоречит тому, что видно в самой вкладке. Лимит
+   пяти считается отдельно и только по статусу «активна» + влиянию
+   «улучшение» (см. canAddGoal, Зоны.md).
+   ──────────────────────────────────────────────────────────── */
+
+export type GoalBucket = 'планируется' | 'активные' | 'спящие' | 'закрытые'
+
+export function groupGoalsByBucket(goals: Goal[]): Record<GoalBucket, Goal[]> {
+  const buckets: Record<GoalBucket, Goal[]> = { планируется: [], активные: [], спящие: [], закрытые: [] }
+  for (const g of goals) {
+    if (g.status === 'планируется') buckets.планируется.push(g)
+    else if (g.status === 'активна') buckets.активные.push(g)
+    else if (g.status === 'спящая') buckets.спящие.push(g)
+    else buckets.закрытые.push(g)
+  }
+  return buckets
+}
+
+export function countActiveImprovementGoals(goals: Goal[]): number {
+  return goals.filter((g) => g.status === 'активна' && g.influence === 'улучшение').length
+}
+
+/**
+ * «Предотвращение» не конкурирует с целями роста за внимание — приоритет
+ * у него выше по умолчанию, а не ниже, потому что откладывается первым
+ * (см. Завершение_цели.md). Единственный видимый эффект — порядок строк:
+ * без бейджей и предупреждений. Sort стабилен (ES2019+), порядок внутри
+ * каждой из двух групп не меняется.
+ */
+export function sortGoalsForList(goals: Goal[]): Goal[] {
+  const rank = (g: Goal) => (g.influence === 'предотвращение' ? 0 : 1)
+  return [...goals].sort((a, b) => rank(a) - rank(b))
+}
+
+/** Открыт максимум один чек-поинт за раз — повторный клик сворачивает. */
+export function toggleAccordion(current: string | null, id: string): string | null {
+  return current === id ? null : id
+}
+
+/* ────────────────────────────────────────────────────────────
+   Переходы статуса цели — кнопки в шапке карточки.
+   Только смена статуса, без ритуала закрытия: «завершена» и
+   «закрыта_без_достижения» нужны поля под пять вопросов ритуала —
+   отдельная задача со схемой (см. Завершение_цели.md). Терминальные
+   статусы возвращают пустой список — кнопок нет.
+   ──────────────────────────────────────────────────────────── */
+
+export interface GoalStatusTransition {
+  label: string
+  status: GoalStatus
+}
+
+export function goalStatusTransitions(status: GoalStatus): GoalStatusTransition[] {
+  switch (status) {
+    case 'планируется':
+      return [
+        { label: 'Взять в работу', status: 'активна' },
+        { label: 'Усыпить', status: 'спящая' },
+      ]
+    case 'активна':
+      return [{ label: 'Усыпить', status: 'спящая' }]
+    case 'спящая':
+      return [{ label: 'Вернуть в работу', status: 'активна' }]
+    default:
+      return []
+  }
 }
 
 /* ────────────────────────────────────────────────────────────

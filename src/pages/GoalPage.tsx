@@ -1,25 +1,41 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db } from '../db/schema'
+import { db, LIMITS } from '../db/schema'
 import type { Influence, OperationKind, EnergyCost, EnergyType, WindowCode } from '../db/schema'
 import {
   createGoal,
   getGoal,
   listGoals,
+  updateGoal,
   createCheckpoint,
   listCheckpointsByGoal,
   updateCheckpoint,
+  deleteCheckpoint,
   createOperation,
   listOperationsByCheckpoint,
+  listResourceNeedsByCheckpoint,
   listWindows,
 } from '../db/repo'
-import { checkPlanCapacity, cascadeFallsThrough, deriveEnergyType, systemToday } from '../db/computed'
+import {
+  checkPlanCapacity,
+  cascadeFallsThrough,
+  computeCheckpointDivergence,
+  computeGoalNextStep,
+  countActiveImprovementGoals,
+  deriveEnergyType,
+  goalStatusTransitions,
+  groupGoalsByBucket,
+  sortGoalsForList,
+  systemToday,
+  toggleAccordion,
+} from '../db/computed'
+import type { GoalBucket } from '../db/computed'
 import { localToday } from '../db/date'
 import { QuickDateField } from './QuickDateField'
 import { addDays, addMonths } from './dateUtils'
-import type { Checkpoint } from '../db/schema'
+import type { Checkpoint, Goal } from '../db/schema'
 import { AvailabilityCard, CheckpointResourcesSection, ResourcesSummaryCard } from './GoalResources'
 
 const INFLUENCES: Influence[] = ['улучшение', 'поддержание', 'предотвращение']
@@ -37,16 +53,34 @@ const COST_LABELS: { cost: EnergyCost; label: string }[] = [
 ]
 const ENERGY_TYPES: EnergyType[] = ['умственный', 'физический', 'социальный']
 
+const BUCKET_LABEL: Record<GoalBucket, string> = {
+  планируется: 'Планируется',
+  активные: 'Активные',
+  спящие: 'Спящие',
+  закрытые: 'Закрытые',
+}
+
+const influenceChipClass = (influence: Influence) =>
+  influence === 'улучшение' ? 'chip on' : influence === 'предотвращение' ? 'chip bad' : 'chip'
+
 export function GoalPage() {
   const { id } = useParams()
   return id ? <GoalDetail id={id} /> : <GoalListAndCreate />
 }
+
+/* ────────────────────────────────────────────────────────────
+   Экран списка целей — вкладки по исходу, форма создания по кнопке
+   (задача «Цели: разделить чтение и правку», часть 1).
+   ──────────────────────────────────────────────────────────── */
 
 function GoalListAndCreate() {
   const navigate = useNavigate()
   const goals = useLiveQuery(() => listGoals(), [])
   const directives = useLiveQuery(() => db.directives.toArray(), [])
   const zones = useLiveQuery(() => db.zones.toArray(), [])
+
+  const [tab, setTab] = useState<GoalBucket>('активные')
+  const [showCreate, setShowCreate] = useState(false)
 
   const [title, setTitle] = useState('')
   const [directiveId, setDirectiveId] = useState<number | ''>('')
@@ -55,6 +89,11 @@ function GoalListAndCreate() {
   const [error, setError] = useState<string | null>(null)
 
   const availableZones = (zones ?? []).filter((z) => z.directiveId === directiveId)
+  const directiveById = new Map((directives ?? []).map((d) => [d.id, d.name]))
+  const zoneById = new Map((zones ?? []).map((z) => [z.id, z.name]))
+
+  const buckets = groupGoalsByBucket(goals ?? [])
+  const improvementCount = countActiveImprovementGoals(goals ?? [])
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -90,112 +129,185 @@ function GoalListAndCreate() {
           <div className="eyebrow">Уровень α · цель</div>
           <h1>Цели</h1>
         </div>
+        <button type="button" className="btn p" onClick={() => setShowCreate((v) => !v)}>
+          {showCreate ? 'отмена' : '+ Новая цель'}
+        </button>
       </div>
 
-      <div className="card">
-        <div className="card-h">
-          <h3>Существующие</h3>
-        </div>
-        {goals && goals.length > 0 ? (
-          goals.map((g) => (
-            <div className="row" key={g.id}>
-              <Link to={`/goal/${g.id}`} style={{ borderBottom: '1px solid var(--line)' }}>
-                {g.title}
-              </Link>
-              <span className="r-end">
-                <span className="chip">{g.status}</span>
-              </span>
+      {showCreate && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="card-h">
+            <h3>Новая цель</h3>
+          </div>
+          <form onSubmit={submit}>
+            <div className="field">
+              <label className="f-l" htmlFor="g-title">
+                Название
+              </label>
+              <input id="g-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} />
             </div>
-          ))
-        ) : (
-          <div className="empty">Целей пока нет</div>
-        )}
-      </div>
+            <div className="field-row">
+              <div>
+                <label className="f-l" htmlFor="g-directive">
+                  Директива
+                </label>
+                <select
+                  id="g-directive"
+                  value={directiveId}
+                  onChange={(e) => {
+                    setDirectiveId(Number(e.target.value))
+                    setZoneId('')
+                  }}
+                >
+                  <option value="" disabled>
+                    Выбрать
+                  </option>
+                  {directives?.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="f-l" htmlFor="g-zone">
+                  Зона
+                </label>
+                <select
+                  id="g-zone"
+                  value={zoneId}
+                  onChange={(e) => setZoneId(e.target.value)}
+                  disabled={directiveId === ''}
+                >
+                  <option value="">
+                    {directiveId === '' ? 'сначала директива' : availableZones.length ? 'не выбрана' : 'зон нет'}
+                  </option>
+                  {availableZones.map((z) => (
+                    <option key={z.id} value={z.id}>
+                      {z.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="f-l" htmlFor="g-influence">
+                  Влияние
+                </label>
+                <select
+                  id="g-influence"
+                  value={influence}
+                  onChange={(e) => setInfluence(e.target.value as Influence)}
+                >
+                  {INFLUENCES.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {error && (
+              <div className="hint" style={{ borderLeftColor: 'var(--bad)' }}>
+                {error}
+              </div>
+            )}
+            <button className="btn p" type="submit">
+              Создать
+            </button>
+          </form>
+        </div>
+      )}
 
-      <div className="card">
-        <div className="card-h">
-          <h3>Новая цель</h3>
-        </div>
-        <form onSubmit={submit}>
-          <div className="field">
-            <label className="f-l" htmlFor="g-title">
-              Название
-            </label>
-            <input id="g-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} />
-          </div>
-          <div className="field-row">
-            <div>
-              <label className="f-l" htmlFor="g-directive">
-                Директива
-              </label>
-              <select
-                id="g-directive"
-                value={directiveId}
-                onChange={(e) => {
-                  setDirectiveId(Number(e.target.value))
-                  setZoneId('')
-                }}
-              >
-                <option value="" disabled>
-                  Выбрать
-                </option>
-                {directives?.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="f-l" htmlFor="g-zone">
-                Зона
-              </label>
-              <select
-                id="g-zone"
-                value={zoneId}
-                onChange={(e) => setZoneId(e.target.value)}
-                disabled={directiveId === ''}
-              >
-                <option value="">
-                  {directiveId === '' ? 'сначала директива' : availableZones.length ? 'не выбрана' : 'зон нет'}
-                </option>
-                {availableZones.map((z) => (
-                  <option key={z.id} value={z.id}>
-                    {z.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="f-l" htmlFor="g-influence">
-                Влияние
-              </label>
-              <select
-                id="g-influence"
-                value={influence}
-                onChange={(e) => setInfluence(e.target.value as Influence)}
-              >
-                {INFLUENCES.map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          {error && (
-            <div className="hint" style={{ borderLeftColor: 'var(--bad)' }}>
-              {error}
-            </div>
-          )}
-          <button className="btn p" type="submit">
-            Создать
+      <div className="tabs">
+        {(Object.keys(BUCKET_LABEL) as GoalBucket[]).map((b) => (
+          <button key={b} type="button" className={tab === b ? 'on' : ''} onClick={() => setTab(b)}>
+            {BUCKET_LABEL[b]} · {buckets[b].length}
           </button>
-        </form>
+        ))}
+      </div>
+
+      {tab === 'активные' && (
+        <div className="hint">
+          Целей роста (влияние «улучшение»): {improvementCount} из {LIMITS.activeGoals}. Ориентир, не запрет — превышение
+          ничего не блокирует.
+        </div>
+      )}
+
+      <div className="card" style={{ marginTop: 12 }}>
+        {buckets[tab].length > 0 ? (
+          <table>
+            <thead>
+              <tr>
+                <th>Цель</th>
+                <th>Директива · зона</th>
+                <th>Влияние</th>
+                <th>Прогресс</th>
+                <th>Следующий шаг</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sortGoalsForList(buckets[tab]).map((g) => (
+                <GoalRow
+                  key={g.id}
+                  goal={g}
+                  directiveName={directiveById.get(g.directiveId) ?? '—'}
+                  zoneName={g.zoneId ? zoneById.get(g.zoneId) ?? null : null}
+                />
+              ))}
+            </tbody>
+          </table>
+        ) : tab === 'закрытые' ? (
+          <div className="empty">
+            Закрытие цели появится вместе с ритуалом закрытия — сейчас в интерфейсе нечем перевести цель в этот статус.
+          </div>
+        ) : (
+          <div className="empty">Целей в этой вкладке нет</div>
+        )}
       </div>
     </main>
   )
 }
+
+function GoalRow({
+  goal,
+  directiveName,
+  zoneName,
+}: {
+  goal: Goal
+  directiveName: string
+  zoneName: string | null
+}) {
+  const checkpoints = useLiveQuery(() => listCheckpointsByGoal(goal.id), [goal.id])
+  const nextStep = useLiveQuery(() => computeGoalNextStep(goal.id), [goal.id])
+
+  const total = checkpoints?.length ?? 0
+  const done = checkpoints?.filter((c) => c.actualAt !== null).length ?? 0
+
+  return (
+    <tr>
+      <td>
+        <Link to={`/goal/${goal.id}`} style={{ borderBottom: '1px solid var(--line)' }}>
+          {goal.title}
+        </Link>
+      </td>
+      <td className="r-sub">
+        {directiveName}
+        {zoneName ? ` · ${zoneName}` : ''}
+      </td>
+      <td>
+        <span className={influenceChipClass(goal.influence)}>{goal.influence}</span>
+      </td>
+      <td className="mono">
+        {done}/{total}
+      </td>
+      <td className="r-sub">{nextStep ? (nextStep.operation ? nextStep.operation.title : 'не определён') : '…'}</td>
+    </tr>
+  )
+}
+
+/* ────────────────────────────────────────────────────────────
+   Карточка цели.
+   ──────────────────────────────────────────────────────────── */
 
 function GoalDetail({ id }: { id: string }) {
   const goal = useLiveQuery(() => getGoal(id), [id])
@@ -224,17 +336,78 @@ function GoalDetail({ id }: { id: string }) {
           <h1>{goal.title}</h1>
           <div className="sub">{directive?.name ?? '…'}</div>
           <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+            <span className="chip">{goal.status}</span>
             <span className="chip on">{goal.influence}</span>
             {zone && <span className="chip">{zone.name}</span>}
           </div>
         </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {goalStatusTransitions(goal.status).map((t) => (
+            <button
+              key={t.status}
+              type="button"
+              className="btn"
+              onClick={() => updateGoal(id, { status: t.status })}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
 
+      <StateCard goalId={id} />
       <CheckpointsCard goalId={id} checkpoints={checkpoints ?? []} />
       <AvailabilityCard goalId={id} />
       <ResourcesSummaryCard checkpoints={checkpoints ?? []} />
     </main>
   )
+}
+
+function StateCard({ goalId }: { goalId: string }) {
+  const nextStep = useLiveQuery(() => computeGoalNextStep(goalId), [goalId])
+
+  return (
+    <div className="card">
+      <div className="card-h">
+        <h3>Состояние</h3>
+        <span className="mono" style={{ fontSize: 11, color: 'var(--dim-2)' }}>
+          вычисляется
+        </span>
+      </div>
+
+      {nextStep === undefined ? (
+        <div className="empty">Загрузка…</div>
+      ) : nextStep.operation ? (
+        <div className="row">
+          <span className="chip on">следующий шаг</span>
+          {nextStep.operation.title}
+          {nextStep.operation.plannedFor && <span className="r-end">{nextStep.operation.plannedFor}</span>}
+        </div>
+      ) : (
+        <div className="empty">следующий шаг не определён</div>
+      )}
+
+      {nextStep?.waiting.map((o) => (
+        <div className="row" key={o.id}>
+          <span className="chip">в ожидании</span>
+          {o.title}
+        </div>
+      ))}
+
+      {nextStep?.blocked.map((o) => (
+        <div className="row" key={o.id}>
+          <span className="chip">заблокировано</span>
+          {o.title}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function divergenceLabel(cp: Checkpoint): string {
+  const d = computeCheckpointDivergence(cp)
+  if (d === null) return '—'
+  return d > 0 ? `+${d}` : String(d)
 }
 
 function CheckpointsCard({
@@ -246,8 +419,14 @@ function CheckpointsCard({
 }) {
   const systemDate = useLiveQuery(() => systemToday(), [])
   const today = () => systemDate ?? localToday()
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [showAdd, setShowAdd] = useState(false)
   const [title, setTitle] = useState('')
   const [plannedAt, setPlannedAt] = useState('')
+
+  function toggle(id: string) {
+    setExpandedId((cur) => toggleAccordion(cur, id))
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -262,14 +441,7 @@ function CheckpointsCard({
     })
     setTitle('')
     setPlannedAt('')
-  }
-
-  async function markAchieved(id: string) {
-    await updateCheckpoint(id, { actualAt: today() })
-  }
-
-  async function unmarkAchieved(id: string) {
-    await updateCheckpoint(id, { actualAt: null })
+    setShowAdd(false)
   }
 
   return (
@@ -279,91 +451,251 @@ function CheckpointsCard({
       </div>
 
       {checkpoints.length > 0 ? (
-        checkpoints.map((cp) => (
-          <div key={cp.id}>
-            <div className="row">
-              <span className="mono" style={{ color: 'var(--dim-2)', fontSize: 11 }}>
-                {cp.idx + 1}
-              </span>
-              {cp.title}
-              <span className="r-end">
-                {cp.plannedAt && <span className="mono">{cp.plannedAt}</span>}
-                {cp.actualAt ? (
-                  <>
-                    <span className="chip on">достигнут {cp.actualAt}</span>
-                    <button
-                      type="button"
-                      className="btn"
-                      style={{ padding: '2px 8px', fontSize: 11 }}
-                      onClick={() => unmarkAchieved(cp.id)}
-                    >
-                      отменить
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{ padding: '2px 8px', fontSize: 11 }}
-                    onClick={() => markAchieved(cp.id)}
-                  >
-                    отметить достигнутым
-                  </button>
+        <table>
+          <thead>
+            <tr>
+              <th></th>
+              <th>Результат</th>
+              <th>План</th>
+              <th>Факт</th>
+              <th className="num">Расхожд.</th>
+            </tr>
+          </thead>
+          <tbody>
+            {checkpoints.map((cp) => (
+              <Fragment key={cp.id}>
+                <tr className="collapse-row" onClick={() => toggle(cp.id)}>
+                  <td className="mono" style={{ color: 'var(--dim-2)', fontSize: 11 }}>
+                    {cp.idx + 1}
+                  </td>
+                  <td>{cp.title}</td>
+                  <td className="mono">{cp.plannedAt ?? '—'}</td>
+                  <td className="mono">{cp.actualAt ?? '—'}</td>
+                  <td className="num mono">{divergenceLabel(cp)}</td>
+                </tr>
+                {expandedId === cp.id && (
+                  <tr>
+                    <td colSpan={5} style={{ padding: 0, borderBottom: 'none' }}>
+                      <CheckpointExpanded
+                        checkpoint={cp}
+                        today={today()}
+                        onDeleted={() => setExpandedId(null)}
+                      />
+                    </td>
+                  </tr>
                 )}
-              </span>
-            </div>
-            <OperationsBlock checkpointId={cp.id} />
-            <CheckpointResourcesSection checkpointId={cp.id} />
-          </div>
-        ))
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
       ) : (
         <div className="empty">Чек-поинтов пока нет</div>
       )}
 
-      <form onSubmit={submit} style={{ marginTop: 12 }}>
-        <div className="field">
-          <label className="f-l" htmlFor="cp-title">
-            Результат
-          </label>
-          <input
-            id="cp-title"
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Одна фраза: что считается достижением"
-          />
-        </div>
-        <div className="field">
-          <span className="f-l">План</span>
-          {/* Горизонт чек-поинта — недели и месяцы, не «завтра» (задача 8, п. 3.1). */}
-          <QuickDateField
-            value={plannedAt}
-            onChange={setPlannedAt}
-            options={[
-              { label: '+1 неделя', value: addDays(today(), 7) },
-              { label: '+2 недели', value: addDays(today(), 14) },
-              { label: '+1 месяц', value: addMonths(today(), 1) },
-            ]}
-          />
-        </div>
-        {/* Пустой результат — незаформированный чек-поинт (задача 8, п. 3.2/3.3, см. Чек_поинты.md). */}
-        <button className="btn" type="submit" disabled={!title.trim()}>
-          Добавить чек-поинт
+      <div className="hint">
+        Дедлайнов на личные цели нет намеренно — расхождение план/факт не «просрочка», а данные о том, был ли горизонт
+        реалистичным.
+      </div>
+
+      {showAdd ? (
+        <form onSubmit={submit} style={{ marginTop: 12 }}>
+          <div className="field">
+            <label className="f-l" htmlFor="cp-title">
+              Результат
+            </label>
+            <input
+              id="cp-title"
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Одна фраза: что считается достижением"
+            />
+          </div>
+          <div className="field">
+            <span className="f-l">План</span>
+            {/* Горизонт чек-поинта — недели и месяцы, не «завтра» (задача 8, п. 3.1). */}
+            <QuickDateField
+              value={plannedAt}
+              onChange={setPlannedAt}
+              options={[
+                { label: '+1 неделя', value: addDays(today(), 7) },
+                { label: '+2 недели', value: addDays(today(), 14) },
+                { label: '+1 месяц', value: addMonths(today(), 1) },
+              ]}
+            />
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {/* Пустой результат — незаформированный чек-поинт (задача 8, п. 3.2/3.3, см. Чек_поинты.md). */}
+            <button className="btn p" type="submit" disabled={!title.trim()}>
+              Добавить чек-поинт
+            </button>
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                setShowAdd(false)
+                setTitle('')
+                setPlannedAt('')
+              }}
+            >
+              отмена
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" className="btn" style={{ marginTop: 12 }} onClick={() => setShowAdd(true)}>
+          + чек-поинт
         </button>
-      </form>
+      )}
     </div>
   )
 }
 
-function OperationsBlock({ checkpointId }: { checkpointId: string }) {
+function CheckpointExpanded({
+  checkpoint,
+  today,
+  onDeleted,
+}: {
+  checkpoint: Checkpoint
+  today: string
+  onDeleted: () => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [editTitle, setEditTitle] = useState(checkpoint.title)
+  const [editPlannedAt, setEditPlannedAt] = useState(checkpoint.plannedAt ?? '')
+  const [addingOp, setAddingOp] = useState(false)
+
+  async function markAchieved() {
+    await updateCheckpoint(checkpoint.id, { actualAt: today })
+  }
+
+  async function unmarkAchieved() {
+    await updateCheckpoint(checkpoint.id, { actualAt: null })
+  }
+
+  async function saveEdit(e: FormEvent) {
+    e.preventDefault()
+    if (!editTitle.trim()) return
+    await updateCheckpoint(checkpoint.id, { title: editTitle.trim(), plannedAt: editPlannedAt || null })
+    setEditing(false)
+  }
+
+  // Каскад (операции + потребности) уже сделан в deleteCheckpoint —
+  // переиспользуется, не пишется заново (см. ЗАДАЧА_ресурсы_цели_шаг2.md).
+  async function removeCheckpoint() {
+    const [ops, needs] = await Promise.all([
+      listOperationsByCheckpoint(checkpoint.id),
+      listResourceNeedsByCheckpoint(checkpoint.id),
+    ])
+    const ok = window.confirm(
+      `Удалить чек-поинт «${checkpoint.title}»? Вместе с ним уйдут операции (${ops.length}) и потребности в ресурсах (${needs.length}). Отменить нельзя.`,
+    )
+    if (!ok) return
+    await deleteCheckpoint(checkpoint.id)
+    onDeleted()
+  }
+
+  return (
+    <div style={{ padding: '10px 0 14px', borderTop: '1px solid var(--line)' }}>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+        <button type="button" className="btn" onClick={() => setEditing((v) => !v)}>
+          {editing ? 'отмена' : 'править'}
+        </button>
+        <button type="button" className="btn" onClick={removeCheckpoint}>
+          убрать
+        </button>
+        <button type="button" className="btn" onClick={() => setAddingOp((v) => !v)}>
+          {addingOp ? 'отмена' : '+ операция'}
+        </button>
+        {checkpoint.actualAt ? (
+          <button type="button" className="btn" onClick={unmarkAchieved}>
+            отменить достижение
+          </button>
+        ) : (
+          <button type="button" className="btn p" onClick={markAchieved}>
+            отметить достигнутым
+          </button>
+        )}
+      </div>
+
+      {editing && (
+        <form onSubmit={saveEdit} style={{ marginBottom: 12, maxWidth: 420 }}>
+          <div className="field">
+            <label className="f-l">Результат</label>
+            <input type="text" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
+          </div>
+          <div className="field">
+            <span className="f-l">План</span>
+            <QuickDateField
+              value={editPlannedAt}
+              onChange={setEditPlannedAt}
+              options={[
+                { label: '+1 неделя', value: addDays(today, 7) },
+                { label: '+2 недели', value: addDays(today, 14) },
+                { label: '+1 месяц', value: addMonths(today, 1) },
+              ]}
+            />
+          </div>
+          <button className="btn p" type="submit" disabled={!editTitle.trim()}>
+            Сохранить
+          </button>
+        </form>
+      )}
+
+      <div className="f-l" style={{ marginBottom: 4 }}>
+        Операции
+      </div>
+      <OperationsList checkpointId={checkpoint.id} />
+      {addingOp && (
+        <OperationForm checkpointId={checkpoint.id} today={today} onDone={() => setAddingOp(false)} />
+      )}
+
+      <CheckpointResourcesSection checkpointId={checkpoint.id} />
+    </div>
+  )
+}
+
+function OperationsList({ checkpointId }: { checkpointId: string }) {
+  const ops = useLiveQuery(() => listOperationsByCheckpoint(checkpointId), [checkpointId])
+  const places = useLiveQuery(() => db.places.toArray(), [])
+
+  if (!ops || ops.length === 0) {
+    return <div className="empty">Операций нет</div>
+  }
+
+  return (
+    <>
+      {ops.map((op) => (
+        <div className="row" key={op.id}>
+          {op.title}
+          <span className="r-end">
+            <span className="chip">{op.kind}</span>
+            <span>{op.energyCost}</span>
+            {op.precision && <span className="chip">прецизионная</span>}
+            {op.effort && <span className="chip">усилие</span>}
+            {op.window && <span className="chip">{op.window}</span>}
+            {op.placeId && <span className="chip">{places?.find((p) => p.id === op.placeId)?.name ?? op.placeId}</span>}
+            {op.durationMin !== null && <span>{op.durationMin} мин</span>}
+            {op.plannedFor && <span className="chip on">{op.plannedFor}</span>}
+          </span>
+        </div>
+      ))}
+    </>
+  )
+}
+
+function OperationForm({
+  checkpointId,
+  today,
+  onDone,
+}: {
+  checkpointId: string
+  today: string
+  onDone: () => void
+}) {
   const ops = useLiveQuery(() => listOperationsByCheckpoint(checkpointId), [checkpointId])
   const windows = useLiveQuery(() => listWindows(), [])
   const places = useLiveQuery(() => db.places.toArray(), [])
-  // Кнопки «сегодня»/«завтра» ставят plannedFor на день системы, не
-  // календарный (задача 7, п. 1.6) — иначе в час ночи операция попадёт
-  // не на тот день, что покажет «Сегодня».
-  const systemDate = useLiveQuery(() => systemToday(), [])
-  const today = () => systemDate ?? localToday()
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState<OperationKind>('действие')
   const [cost, setCost] = useState<EnergyCost>(2)
@@ -464,44 +796,19 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
         durationMin: durationVal,
         durationActualMin: null,
       })
-      setTitle('')
-      setPlannedFor('')
-      setWindowCode('')
-      setPlaceId('')
-      setDurationMin('')
-      setPrecision(false)
-      setAfterId('')
-      setWarning(warn ?? null)
+      if (warn) {
+        setWarning(warn)
+      } else {
+        onDone()
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     }
   }
 
   return (
-    <div style={{ paddingLeft: 26, borderLeft: '1px solid var(--line)', margin: '4px 0 12px 6px' }}>
-      {ops && ops.length > 0 ? (
-        ops.map((op) => (
-          <div className="row" key={op.id} style={{ padding: '4px 0' }}>
-            {op.title}
-            <span className="r-end">
-              <span className="chip">{op.kind}</span>
-              <span>{op.energyCost}</span>
-              {op.precision && <span className="chip">прецизионная</span>}
-              {op.effort && <span className="chip">усилие</span>}
-              {op.window && <span className="chip">{op.window}</span>}
-              {op.placeId && <span className="chip">{places?.find((p) => p.id === op.placeId)?.name ?? op.placeId}</span>}
-              {op.durationMin !== null && <span>{op.durationMin} мин</span>}
-              {op.plannedFor && <span className="chip on">{op.plannedFor}</span>}
-            </span>
-          </div>
-        ))
-      ) : (
-        <div className="empty" style={{ padding: '6px 0' }}>
-          Операций нет
-        </div>
-      )}
-
-      <form onSubmit={submit} style={{ marginTop: 10, maxWidth: 560 }}>
+    <div style={{ marginTop: 8 }}>
+      <form onSubmit={submit} style={{ maxWidth: 560 }}>
         {/* Всегда видно: название · дата · окно · сколько минут (задача 8,
             п. 2.1). Длительность остаётся на первом уровне — на ней стоит
             весь расчёт свободного времени, без неё день выглядит свободнее,
@@ -525,9 +832,9 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
             value={plannedFor}
             onChange={setPlannedFor}
             options={[
-              { label: 'сегодня', value: today() },
-              { label: 'завтра', value: addDays(today(), 1) },
-              { label: '+3 дня', value: addDays(today(), 3) },
+              { label: 'сегодня', value: today },
+              { label: 'завтра', value: addDays(today, 1) },
+              { label: '+3 дня', value: addDays(today, 3) },
             ]}
           />
         </div>
@@ -678,9 +985,14 @@ function OperationsBlock({ checkpointId }: { checkpointId: string }) {
           </>
         )}
 
-        <button className="btn p" type="submit" disabled={!title.trim()}>
-          Добавить операцию
-        </button>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button className="btn p" type="submit" disabled={!title.trim()}>
+            Добавить операцию
+          </button>
+          <button className="btn" type="button" onClick={onDone}>
+            отмена
+          </button>
+        </div>
       </form>
       {error && (
         <div className="hint" style={{ borderLeftColor: 'var(--bad)' }}>
